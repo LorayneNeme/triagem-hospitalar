@@ -1,148 +1,17 @@
-// LEITURA SEGURA DO LOCALSTORAGE
-// Se o valor estiver corrompido, devolve uma lista vazia em vez de quebrar a página.
+// TRIAGEM HOSPITALAR - SITE
+// Todos os dados vêm da API Java (backend/). O próprio backend serve o site,
+// então a API fica no mesmo endereço, em /api.
+// As filas e a ordem de atendimento são decididas no Java:
+// ArrayDeque (fila de triagem), PriorityQueue (fila de atendimento) e LinkedHashMap (busca por código).
 
-function lerLista(chave) {
+const API = "/api";
 
-    try {
+// Intervalos de atualização automática (em milissegundos)
+const INTERVALO_PAINEL = 2000;
+const INTERVALO_FILAS = 4000;
+const INTERVALO_SAUDE = 10000;
 
-        const valor =
-            JSON.parse(
-                localStorage.getItem(chave)
-            );
-
-        if (!Array.isArray(valor)) {
-
-            return [];
-
-        }
-
-        return valor.filter(
-            function (item) {
-
-                return item !== null &&
-                    typeof item === "object";
-
-            }
-        );
-
-    } catch (erro) {
-
-        console.warn(
-            "Dado inválido no localStorage (" + chave + "). Usando lista vazia."
-        );
-
-        return [];
-
-    }
-
-}
-
-
-// LEITURA DOS PACIENTES
-// Corrige grafias antigas do status (maiúsculas, espaços) e status ausente.
-
-function statusCanonico(paciente) {
-
-    const validos = [
-        "Aguardando triagem",
-        "Aguardando atendimento",
-        "Em atendimento"
-    ];
-
-    const texto =
-        String(paciente.status || "")
-            .trim()
-            .replace(/\s+/g, " ")
-            .toLowerCase();
-
-    for (let i = 0; i < validos.length; i++) {
-
-        if (validos[i].toLowerCase() === texto) {
-
-            return validos[i];
-
-        }
-
-    }
-
-    if (!texto) {
-
-        return paciente.prioridade
-            ? "Aguardando atendimento"
-            : "Aguardando triagem";
-
-    }
-
-    return paciente.status;
-
-}
-
-function lerPacientes() {
-
-    return lerLista("pacientes").map(
-        function (paciente) {
-
-            paciente.status =
-                statusCanonico(paciente);
-
-            return paciente;
-
-        }
-    );
-
-}
-
-
-// ÚLTIMA CHAMADA DO PAINEL
-// Fica no localStorage para o painel sobreviver a recarregar
-// e para outras abas verem a chamada na hora.
-
-function lerUltimaChamada() {
-
-    try {
-
-        const valor =
-            JSON.parse(
-                localStorage.getItem("ultimaChamada")
-            );
-
-        if (
-            valor &&
-            typeof valor === "object" &&
-            valor.codigo
-        ) {
-
-            return valor;
-
-        }
-
-    } catch (erro) {
-
-        console.warn(
-            "Dado inválido no localStorage (ultimaChamada)."
-        );
-
-    }
-
-    return null;
-
-}
-
-function salvarUltimaChamada(paciente, tipo) {
-
-    localStorage.setItem(
-        "ultimaChamada",
-        JSON.stringify({
-            codigo: paciente.codigo,
-            nome: paciente.nome || "",
-            tipo: tipo,
-            sala: paciente.sala || "",
-            especialidade: paciente.especialidade || "",
-            horario: new Date().toISOString()
-        })
-    );
-
-}
+const CORES = ["Vermelho", "Laranja", "Amarelo", "Verde", "Azul"];
 
 
 // ESCAPE DE HTML
@@ -166,71 +35,551 @@ function escaparHTML(texto) {
 }
 
 
-// CÓDIGO ÚNICO DO PACIENTE
-// Contador sequencial no localStorage, pulando códigos que já existem.
+// COMUNICAÇÃO COM A API
 
-function gerarCodigoPaciente(pacientes) {
+class ErroApi extends Error {
 
-    let contador =
-        parseInt(
-            localStorage.getItem("contadorCodigo"),
-            10
-        ) || 0;
+    constructor(status, mensagem) {
 
-    let codigo;
+        super(mensagem);
 
-    do {
+        // 0 = sem conexão com o servidor
+        this.status = status;
 
-        contador++;
+    }
 
-        codigo =
-            "A" + String(contador).padStart(3, "0");
+}
 
-    } while (
-        pacientes.some(
-            function (p) {
+// Faz o pedido e devolve o JSON da resposta.
+// 204 (fila vazia) devolve null. Erros viram ErroApi com a mensagem do servidor.
 
-                return p.codigo === codigo;
+async function api(caminho, opcoes) {
+
+    const config = {
+        method: (opcoes && opcoes.metodo) || "GET",
+        headers: {},
+        cache: "no-store"
+    };
+
+    if (opcoes && opcoes.corpo !== undefined) {
+
+        config.headers["Content-Type"] = "application/json";
+
+        config.body = JSON.stringify(opcoes.corpo);
+
+    }
+
+    let resposta;
+
+    try {
+
+        resposta = await fetch(API + caminho, config);
+
+    } catch (erro) {
+
+        marcarServidor(false);
+
+        throw new ErroApi(
+            0,
+            "Sem conexão com o servidor. Verifique se o backend está ligado e tente de novo."
+        );
+
+    }
+
+    // 502, 503 e 504: o servidor está fora do ar (ou acordando, na hospedagem)
+
+    if (resposta.status >= 502 && resposta.status <= 504) {
+
+        marcarServidor(false);
+
+        throw new ErroApi(
+            0,
+            "O servidor não está respondendo. Aguarde alguns segundos e tente de novo."
+        );
+
+    }
+
+    marcarServidor(true);
+
+    if (resposta.status === 204) {
+
+        return null;
+
+    }
+
+    let dados = null;
+
+    try {
+
+        dados = await resposta.json();
+
+    } catch (erro) {
+
+        dados = null;
+
+    }
+
+    if (!resposta.ok) {
+
+        const mensagem =
+            dados && dados.erro
+                ? dados.erro
+                : "Erro " + resposta.status + " no servidor.";
+
+        throw new ErroApi(resposta.status, mensagem);
+
+    }
+
+    return dados;
+
+}
+
+// Mensagem amigável para mostrar ao usuário
+
+function mensagemErro(acao, erro) {
+
+    if (!(erro instanceof ErroApi)) {
+
+        console.error(erro);
+
+        return "Não foi possível " + acao + ". Erro inesperado na página.";
+
+    }
+
+    if (erro.status === 0) {
+
+        return "Não foi possível " + acao + ".\n\n" + erro.message;
+
+    }
+
+    if (erro.status === 404) {
+
+        return "Não encontrado: " + erro.message;
+
+    }
+
+    if (erro.status === 409) {
+
+        return "Não foi possível " + acao + ": " + erro.message;
+
+    }
+
+    return "Não foi possível " + acao + ": " + erro.message;
+
+}
+
+// Desabilita o botão enquanto o pedido está em andamento.
+// Evita que um clique duplo chame a API duas vezes.
+
+async function comBotao(botao, tarefa) {
+
+    if (botao) {
+
+        if (botao.dataset.ocupado === "1") {
+
+            return undefined;
+
+        }
+
+        botao.dataset.ocupado = "1";
+
+        botao.disabled = true;
+
+        botao.setAttribute("aria-busy", "true");
+
+    }
+
+    try {
+
+        return await tarefa();
+
+    } finally {
+
+        if (botao) {
+
+            delete botao.dataset.ocupado;
+
+            botao.disabled = false;
+
+            botao.removeAttribute("aria-busy");
+
+        }
+
+    }
+
+}
+
+// Roda a função agora e depois a cada intervalo, sem sobrepor execuções.
+// Ao voltar para a aba, atualiza na hora.
+
+function atualizarSempre(funcao, intervalo) {
+
+    let rodando = false;
+
+    async function executar() {
+
+        if (rodando) {
+
+            return;
+
+        }
+
+        rodando = true;
+
+        try {
+
+            await funcao();
+
+        } catch (erro) {
+
+            if (!(erro instanceof ErroApi)) {
+
+                console.error(erro);
 
             }
-        )
+
+        } finally {
+
+            rodando = false;
+
+        }
+
+    }
+
+    executar();
+
+    setInterval(executar, intervalo);
+
+    document.addEventListener(
+        "visibilitychange",
+        function () {
+
+            if (!document.hidden) {
+
+                executar();
+
+            }
+
+        }
     );
 
-    localStorage.setItem(
-        "contadorCodigo",
-        String(contador)
-    );
+    return executar;
 
-    return {
-        codigo: codigo,
-        ordem: contador
-    };
+}
+
+// Caixa de aviso dentro de uma lista (servidor offline, erro ao carregar)
+
+function htmlAviso(titulo, texto) {
+
+    return `
+        <div class="empty-state erro">
+            <i class="bi bi-wifi-off"></i>
+            <h3>${escaparHTML(titulo)}</h3>
+            <p>${escaparHTML(texto)}</p>
+        </div>
+    `;
 
 }
 
 
-// Verifica a virada do dia antes de desenhar qualquer lista
+// INDICADOR DO SERVIDOR (#statusServidor)
+// O CSS mostra o texto conforme a classe: .online ou .offline.
 
-verificarNovoDia();
+const statusServidor =
+    document.getElementById("statusServidor");
+
+let servidorOnline = null;
+
+// Data de hoje no relógio do servidor ("2026-11-29")
+let dataServidor = null;
+
+function marcarServidor(online) {
+
+    if (servidorOnline === online) {
+
+        return;
+
+    }
+
+    servidorOnline = online;
+
+    if (statusServidor) {
+
+        statusServidor.classList.toggle("online", online);
+
+        statusServidor.classList.toggle("offline", !online);
+
+        statusServidor.title =
+            online
+                ? "Conectado ao servidor"
+                : "Sem conexão com o servidor. A página volta a atualizar sozinha quando ele responder.";
+
+    }
+
+}
+
+async function verificarServidor() {
+
+    try {
+
+        const saude =
+            await api("/saude");
+
+        if (saude && typeof saude.horario === "string") {
+
+            dataServidor =
+                saude.horario.slice(0, 10);
+
+        }
+
+    } catch (erro) {
+
+        // marcarServidor(false) já foi chamado em api()
+
+    }
+
+}
 
 
-// CADASTRO DE PACIENTE
+// LIMPEZA DO LOCALSTORAGE ANTIGO
+// O site guardava tudo no navegador. Agora os dados ficam no servidor.
+
+try {
+
+    [
+        "pacientes",
+        "contadorCodigo",
+        "ultimaChamada",
+        "pacienteEmTriagem",
+        "historicoAtendimentos",
+        "ultimaDataSistema"
+    ].forEach(
+        function (chave) {
+
+            localStorage.removeItem(chave);
+
+        }
+    );
+
+} catch (erro) {
+
+    // Navegador sem localStorage: nada a limpar
+
+}
+
+
+// DATAS E HORÁRIOS
+
+function obterDataHoje() {
+
+    const hoje = new Date();
+
+    const ano = hoje.getFullYear();
+
+    const mes = String(hoje.getMonth() + 1).padStart(2, "0");
+
+    const dia = String(hoje.getDate()).padStart(2, "0");
+
+    return `${ano}-${mes}-${dia}`;
+
+}
+
+function atualizarDatas() {
+
+    const meses = [
+        "janeiro", "fevereiro", "março", "abril", "maio", "junho",
+        "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"
+    ];
+
+    const hoje = new Date();
+
+    const data =
+        String(hoje.getDate()).padStart(2, "0") +
+        " de " + meses[hoje.getMonth()] +
+        " de " + hoje.getFullYear();
+
+    const dataAtual = document.getElementById("dataAtual");
+
+    const dataPainel = document.getElementById("dataPainel");
+
+    if (dataAtual) {
+
+        dataAtual.textContent = data;
+
+    }
+
+    if (dataPainel) {
+
+        dataPainel.textContent = data;
+
+    }
+
+}
+
+atualizarDatas();
+
+// "2026-11-29T10:05:00" (horário do servidor) → "10:05"
+
+function formatarHorario(data) {
+
+    const dataObj = new Date(data);
+
+    if (!data || isNaN(dataObj.getTime())) {
+
+        return "--:--";
+
+    }
+
+    return String(dataObj.getHours()).padStart(2, "0") +
+        ":" +
+        String(dataObj.getMinutes()).padStart(2, "0");
+
+}
+
+function calcularEspera(data) {
+
+    const chegada = new Date(data);
+
+    if (!data || isNaN(chegada.getTime())) {
+
+        return "Sem horário de chegada";
+
+    }
+
+    const minutos =
+        Math.max(0, Math.floor((new Date() - chegada) / 60000));
+
+    if (minutos < 1) {
+
+        return "Agora";
+
+    }
+
+    if (minutos < 60) {
+
+        return `${minutos} min aguardando`;
+
+    }
+
+    const horas = Math.floor(minutos / 60);
+
+    const resto = minutos % 60;
+
+    return resto === 0
+        ? `${horas}h aguardando`
+        : `${horas}h ${resto}min aguardando`;
+
+}
+
+// 754 segundos → "12 min 34 s"
+
+function formatarDuracao(segundos) {
+
+    const total = Math.max(0, Math.round(Number(segundos) || 0));
+
+    if (total < 60) {
+
+        return total + " s";
+
+    }
+
+    const horas = Math.floor(total / 3600);
+
+    const minutos = Math.floor((total % 3600) / 60);
+
+    if (horas > 0) {
+
+        return horas + " h " + minutos + " min";
+
+    }
+
+    const resto = total % 60;
+
+    return resto === 0
+        ? minutos + " min"
+        : minutos + " min " + resto + " s";
+
+}
+
+
+// NOVO DIA
+// Se ainda há atendidos de um dia anterior, o servidor encerra aquele dia:
+// os atendidos vão para o histórico e quem aguarda continua na fila (POST /api/novo-dia).
+
+async function verificarNovoDia(pacientes) {
+
+    const hoje =
+        dataServidor || obterDataHoje();
+
+    const temAtendidoAntigo =
+        pacientes.some(
+            function (paciente) {
+
+                return (
+                    paciente.status === "Em atendimento" ||
+                    paciente.status === "Atendido"
+                ) &&
+                    typeof paciente.horarioAtendimento === "string" &&
+                    paciente.horarioAtendimento.slice(0, 10) < hoje;
+
+            }
+        );
+
+    if (!temAtendidoAntigo) {
+
+        return false;
+
+    }
+
+    await api("/novo-dia", { metodo: "POST" });
+
+    return true;
+
+}
+
+
+// INÍCIO COMUM A TODAS AS PÁGINAS
+
+async function iniciarPagina() {
+
+    await verificarServidor();
+
+    try {
+
+        const pacientes = await api("/pacientes");
+
+        await verificarNovoDia(pacientes || []);
+
+    } catch (erro) {
+
+        // Offline: o indicador já mostra. As telas tentam de novo sozinhas.
+
+    }
+
+}
+
+const inicioPagina = iniciarPagina();
+
+setInterval(verificarServidor, INTERVALO_SAUDE);
+
+
+// CADASTRO DE PACIENTE (index.html)
 
 const formulario = document.getElementById("formCadastro");
 
 if (formulario) {
 
-    formulario.addEventListener("submit", function (event) {
+    formulario.addEventListener("submit", async function (event) {
 
         event.preventDefault();
 
         const nome = document.getElementById("nome").value.trim();
         const idadeTexto = document.getElementById("idade").value.trim();
         const telefone = document.getElementById("telefone").value;
-        const endereco = document.getElementById("endereco").value;
+        const endereco = document.getElementById("endereco").value.trim();
         const queixa = document.getElementById("queixa").value.trim();
 
-        // Valida os dados
+        // Valida os dados (o servidor valida de novo)
 
         const idade = Number(idadeTexto);
 
@@ -255,8 +604,7 @@ if (formulario) {
 
         }
 
-        const digitosTelefone =
-            telefone.replace(/\D/g, "");
+        const digitosTelefone = telefone.replace(/\D/g, "");
 
         if (
             digitosTelefone.length > 0 &&
@@ -278,92 +626,59 @@ if (formulario) {
 
         }
 
-        // Recupera pacientes já cadastrados
+        const botao =
+            formulario.querySelector("button[type='submit']");
 
-        const pacientesSalvos =
-            lerPacientes();
+        await comBotao(botao, async function () {
 
-        // Gera o código do paciente
+            let paciente;
 
-        const novoCodigo =
-            gerarCodigoPaciente(pacientesSalvos);
+            try {
 
-        const codigo =
-            novoCodigo.codigo;
+                // O código (P001, P002...) é gerado pelo servidor
 
-        // Cria o paciente
+                paciente = await api("/pacientes", {
+                    metodo: "POST",
+                    corpo: {
+                        nome: nome,
+                        idade: idade,
+                        telefone: telefone,
+                        endereco: endereco,
+                        queixa: queixa
+                    }
+                });
 
-        const paciente = {
+            } catch (erro) {
 
-            codigo: codigo,
+                alert(mensagemErro("cadastrar o paciente", erro));
 
-            ordemChegada: novoCodigo.ordem,
-
-            nome: nome,
-
-            idade: idade,
-
-            telefone: telefone,
-
-            endereco: endereco,
-
-            queixa: queixa,
-
-            horarioChegada:
-                new Date().toISOString(),
-
-            status:
-                "Aguardando triagem"
-
-        };
-
-        // Adiciona o paciente
-
-        pacientesSalvos.push(paciente);
-
-        // Salva no navegador
-
-        localStorage.setItem(
-            "pacientes",
-            JSON.stringify(pacientesSalvos)
-        );
-
-        // Mostra confirmação
-
-        const confirmacao =
-            document.getElementById(
-                "confirmacaoCadastro"
-            );
-
-        const codigoPaciente =
-            document.getElementById(
-                "codigoPaciente"
-            );
-
-        const tituloCadastro =
-            document.getElementById(
-                "tituloCadastro"
-            );
-
-        if (confirmacao && codigoPaciente) {
-
-            codigoPaciente.textContent =
-                codigo;
-
-            confirmacao.style.display =
-                "block";
-
-            formulario.style.display =
-                "none";
-
-            if (tituloCadastro) {
-
-                tituloCadastro.style.display =
-                    "none";
+                return;
 
             }
 
-        }
+            // Mostra a confirmação
+
+            const confirmacao = document.getElementById("confirmacaoCadastro");
+            const codigoPaciente = document.getElementById("codigoPaciente");
+            const tituloCadastro = document.getElementById("tituloCadastro");
+
+            if (confirmacao && codigoPaciente) {
+
+                codigoPaciente.textContent = paciente.codigo;
+
+                confirmacao.style.display = "block";
+
+                formulario.style.display = "none";
+
+                if (tituloCadastro) {
+
+                    tituloCadastro.style.display = "none";
+
+                }
+
+            }
+
+        });
 
     });
 
@@ -373,9 +688,7 @@ if (formulario) {
 // IMPRIMIR CÓDIGO
 
 const btnImprimirCodigo =
-    document.getElementById(
-        "btnImprimirCodigo"
-    );
+    document.getElementById("btnImprimirCodigo");
 
 if (btnImprimirCodigo) {
 
@@ -384,79 +697,41 @@ if (btnImprimirCodigo) {
         function () {
 
             const codigo =
-                document.getElementById(
-                    "codigoPaciente"
-                ).textContent;
-
-            const janela =
-                window.open(
-                    "",
-                    "_blank",
-                    "width=500,height=500"
+                escaparHTML(
+                    document.getElementById("codigoPaciente").textContent.trim()
                 );
 
+            const janela =
+                window.open("", "_blank", "width=500,height=500");
+
+            if (!janela) {
+
+                alert("O navegador bloqueou a janela de impressão. Libere os pop-ups deste site.");
+
+                return;
+
+            }
+
             janela.document.write(`
-
                 <!DOCTYPE html>
-
                 <html lang="pt-BR">
-
                 <head>
-
                     <meta charset="UTF-8">
-
-                    <title>
-                        Código do Paciente
-                    </title>
-
+                    <title>Código do Paciente</title>
                     <style>
-
-                        body {
-                            font-family: Arial, sans-serif;
-                            text-align: center;
-                            padding: 50px;
-                        }
-
-                        h2 {
-                            margin-bottom: 30px;
-                        }
-
-                        .codigo {
-                            font-size: 60px;
-                            font-weight: bold;
-                            margin: 30px 0;
-                        }
-
-                        p {
-                            font-size: 18px;
-                        }
-
+                        body { font-family: Arial, sans-serif; text-align: center; padding: 50px; }
+                        h2 { margin-bottom: 30px; }
+                        .codigo { font-size: 60px; font-weight: bold; margin: 30px 0; }
+                        p { font-size: 18px; }
                     </style>
-
                 </head>
-
                 <body>
-
-                    <h2>
-                        Triagem Hospitalar
-                    </h2>
-
-                    <p>
-                        Código do paciente
-                    </p>
-
-                    <div class="codigo">
-                        ${codigo}
-                    </div>
-
-                    <p>
-                        Aguarde sua chamada.
-                    </p>
-
+                    <h2>Triagem Hospitalar</h2>
+                    <p>Código do paciente</p>
+                    <div class="codigo">${codigo}</div>
+                    <p>Aguarde sua chamada.</p>
                 </body>
-
                 </html>
-
             `);
 
             janela.document.close();
@@ -472,9 +747,7 @@ if (btnImprimirCodigo) {
 // NOVO CADASTRO
 
 const btnNovoCadastro =
-    document.getElementById(
-        "btnNovoCadastro"
-    );
+    document.getElementById("btnNovoCadastro");
 
 if (btnNovoCadastro) {
 
@@ -486,32 +759,23 @@ if (btnNovoCadastro) {
 
                 formulario.reset();
 
-                formulario.style.display =
-                    "block";
+                formulario.style.display = "block";
 
             }
 
-            const confirmacao =
-                document.getElementById(
-                    "confirmacaoCadastro"
-                );
+            const confirmacao = document.getElementById("confirmacaoCadastro");
 
             if (confirmacao) {
 
-                confirmacao.style.display =
-                    "none";
+                confirmacao.style.display = "none";
 
             }
 
-            const tituloCadastro =
-                document.getElementById(
-                    "tituloCadastro"
-                );
+            const tituloCadastro = document.getElementById("tituloCadastro");
 
             if (tituloCadastro) {
 
-                tituloCadastro.style.display =
-                    "flex";
+                tituloCadastro.style.display = "flex";
 
             }
 
@@ -532,51 +796,31 @@ if (campoTelefone) {
         "input",
         function () {
 
-            let valor =
-                campoTelefone.value.replace(
-                    /\D/g,
-                    ""
-                );
+            let valor = campoTelefone.value.replace(/\D/g, "");
 
             if (valor.length > 11) {
 
-                valor =
-                    valor.substring(0, 11);
+                valor = valor.substring(0, 11);
 
             }
 
             if (valor.length === 11) {
 
                 // Celular: (11) 98765-4321
-
-                valor =
-                    valor.replace(
-                        /^(\d{2})(\d{5})(\d{4})$/,
-                        "($1) $2-$3"
-                    );
+                valor = valor.replace(/^(\d{2})(\d{5})(\d{4})$/, "($1) $2-$3");
 
             } else if (valor.length > 6) {
 
                 // Fixo: (11) 2345-6789
-
-                valor =
-                    valor.replace(
-                        /^(\d{2})(\d{4})(\d{0,4})$/,
-                        "($1) $2-$3"
-                    );
+                valor = valor.replace(/^(\d{2})(\d{4})(\d{0,4})$/, "($1) $2-$3");
 
             } else if (valor.length > 2) {
 
-                valor =
-                    valor.replace(
-                        /^(\d{2})(\d{0,5})$/,
-                        "($1) $2"
-                    );
+                valor = valor.replace(/^(\d{2})(\d{0,5})$/, "($1) $2");
 
             }
 
-            campoTelefone.value =
-                valor;
+            campoTelefone.value = valor;
 
         }
     );
@@ -584,86 +828,29 @@ if (campoTelefone) {
 }
 
 
-// DATA ATUAL
-
-function atualizarDatas() {
-
-    const hoje =
-        new Date();
-
-    const dia =
-        String(
-            hoje.getDate()
-        ).padStart(2, "0");
-
-    const meses = [
-
-        "janeiro",
-        "fevereiro",
-        "março",
-        "abril",
-        "maio",
-        "junho",
-        "julho",
-        "agosto",
-        "setembro",
-        "outubro",
-        "novembro",
-        "dezembro"
-
-    ];
-
-    const mes =
-        meses[hoje.getMonth()];
-
-    const ano =
-        hoje.getFullYear();
-
-    const data =
-        `${dia} de ${mes} de ${ano}`;
-
-    const dataAtual =
-        document.getElementById(
-            "dataAtual"
-        );
-
-    const dataPainel =
-        document.getElementById(
-            "dataPainel"
-        );
-
-    if (dataAtual) {
-
-        dataAtual.textContent =
-            data;
-
-    }
-
-    if (dataPainel) {
-
-        dataPainel.textContent =
-            data;
-
-    }
-
-}
-
-atualizarDatas();
-
-
-// CLASSIFICAÇÃO DE RISCO
+// CLASSIFICAÇÃO DE RISCO (triagem.html)
+// O paciente vem na URL: triagem.html?codigo=P001
 
 const cardsRisco =
-    document.querySelectorAll(
-        ".risk-card"
-    );
+    document.querySelectorAll(".risk-card");
 
 const btnConfirmar =
-    document.getElementById(
-        "btnConfirmar"
-    );
+    document.getElementById("btnConfirmar");
 
 let prioridadeSelecionada = null;
+
+// Paciente em triagem, lido da API
+let pacienteTriagem = null;
+
+function podeConfirmar() {
+
+    return Boolean(
+        prioridadeSelecionada &&
+        pacienteTriagem &&
+        pacienteTriagem.status === "Aguardando triagem"
+    );
+
+}
 
 if (cardsRisco.length > 0) {
 
@@ -674,24 +861,18 @@ if (cardsRisco.length > 0) {
                 "click",
                 function () {
 
-                    // Remove seleção anterior
+                    // Remove a seleção anterior
 
                     cardsRisco.forEach(
                         function (item) {
 
-                            item.classList.remove(
-                                "selected"
-                            );
+                            item.classList.remove("selected");
 
-                            const icone =
-                                item.querySelector(
-                                    ".risk-radio i"
-                                );
+                            const icone = item.querySelector(".risk-radio i");
 
                             if (icone) {
 
-                                icone.className =
-                                    "bi bi-circle";
+                                icone.className = "bi bi-circle";
 
                             }
 
@@ -700,29 +881,21 @@ if (cardsRisco.length > 0) {
 
                     // Seleciona o card
 
-                    card.classList.add(
-                        "selected"
-                    );
+                    card.classList.add("selected");
 
-                    const iconeSelecionado =
-                        card.querySelector(
-                            ".risk-radio i"
-                        );
+                    const iconeSelecionado = card.querySelector(".risk-radio i");
 
                     if (iconeSelecionado) {
 
-                        iconeSelecionado.className =
-                            "bi bi-check-circle-fill";
+                        iconeSelecionado.className = "bi bi-check-circle-fill";
 
                     }
 
-                    prioridadeSelecionada =
-                        card.dataset.priority;
+                    prioridadeSelecionada = card.dataset.priority;
 
                     if (btnConfirmar) {
 
-                        btnConfirmar.disabled =
-                            false;
+                        btnConfirmar.disabled = !podeConfirmar();
 
                     }
 
@@ -734,66 +907,111 @@ if (cardsRisco.length > 0) {
 
 }
 
-
-// CONFIRMAR CLASSIFICAÇÃO
-
 if (btnConfirmar) {
+
+    const textoPacienteTriagem =
+        document.querySelector(".section-title p");
+
+    function mostrarPacienteTriagem(texto) {
+
+        if (textoPacienteTriagem) {
+
+            textoPacienteTriagem.textContent = texto;
+
+        }
+
+    }
+
+    async function carregarPacienteTriagem() {
+
+        const codigo =
+            new URLSearchParams(window.location.search).get("codigo");
+
+        if (!codigo) {
+
+            mostrarPacienteTriagem(
+                "Nenhum paciente selecionado. Volte à fila de triagem e escolha um paciente."
+            );
+
+            return;
+
+        }
+
+        try {
+
+            pacienteTriagem =
+                await api("/pacientes/" + encodeURIComponent(codigo));
+
+        } catch (erro) {
+
+            mostrarPacienteTriagem(
+                erro instanceof ErroApi && erro.status === 0
+                    ? "Servidor offline: não foi possível carregar o paciente " + codigo + "."
+                    : mensagemErro("carregar o paciente", erro)
+            );
+
+            return;
+
+        }
+
+        let texto =
+            "Paciente " + pacienteTriagem.codigo +
+            " · " + pacienteTriagem.nome +
+            " · " + pacienteTriagem.idade + " anos";
+
+        if (pacienteTriagem.queixa) {
+
+            texto += " · Queixa: " + pacienteTriagem.queixa;
+
+        }
+
+        if (pacienteTriagem.status !== "Aguardando triagem") {
+
+            texto +=
+                " — já classificado (" +
+                (pacienteTriagem.prioridade || "sem cor") +
+                ", " + pacienteTriagem.status.toLowerCase() + ").";
+
+        }
+
+        mostrarPacienteTriagem(texto);
+
+        btnConfirmar.disabled = !podeConfirmar();
+
+    }
+
+    carregarPacienteTriagem();
+
+
+    // CONFIRMAR CLASSIFICAÇÃO
 
     btnConfirmar.addEventListener(
         "click",
-        function () {
+        async function () {
 
             if (!prioridadeSelecionada) {
 
-                alert(
-                    "Erro: selecione uma classificação de risco."
-                );
+                alert("Erro: selecione uma classificação de risco.");
 
                 return;
 
             }
 
-            // Especialidade
+            if (!pacienteTriagem) {
 
-            const campoEspecialidade =
-                document.getElementById(
-                    "especialidade"
-                );
+                alert("Erro: nenhum paciente selecionado para triagem.");
 
-            const especialidade =
-                campoEspecialidade
-                    ? campoEspecialidade.value
-                    : "";
+                return;
 
-            // Sala
+            }
 
-            const campoSala =
-                document.getElementById(
-                    "sala"
-                );
-
-            const sala =
-                campoSala
-                    ? campoSala.value
-                    : "";
-
-            // Observação
-
-            const campoObservacao =
-                document.getElementById(
-                    "observacao"
-                );
-
-            const observacao =
-                campoObservacao
-                    ? campoObservacao.value
-                    : "";
+            const especialidade = document.getElementById("especialidade").value;
+            const sala = document.getElementById("sala").value;
+            const observacao = document.getElementById("observacao").value.trim();
 
             if (!especialidade) {
 
-                alert(
-                    "Erro: selecione a especialidade."
-                );
+                alert("Erro: selecione a especialidade.");
 
                 return;
 
@@ -801,121 +1019,74 @@ if (btnConfirmar) {
 
             if (!sala) {
 
-                alert(
-                    "Erro: selecione a sala."
-                );
+                alert("Erro: selecione a sala.");
 
                 return;
 
             }
 
-            // Recupera pacientes
+            let classificado = null;
 
-            const pacientes =
-                lerPacientes();
+            await comBotao(btnConfirmar, async function () {
 
-            // Recupera paciente selecionado
+                try {
 
-            const codigoPaciente =
-                localStorage.getItem(
-                    "pacienteEmTriagem"
-                );
+                    classificado = await api(
+                        "/pacientes/" + encodeURIComponent(pacienteTriagem.codigo) + "/classificacao",
+                        {
+                            metodo: "POST",
+                            corpo: {
+                                prioridade: prioridadeSelecionada,
+                                especialidade: especialidade,
+                                sala: sala,
+                                observacao: observacao
+                            }
+                        }
+                    );
 
-            const paciente =
-                pacientes.find(
-                    function (p) {
+                } catch (erro) {
 
-                        return p.codigo ===
-                            codigoPaciente;
+                    alert(mensagemErro("classificar o paciente", erro));
+
+                    // 409: já foi classificado (em outra aba, por exemplo)
+
+                    if (erro instanceof ErroApi && erro.status === 409) {
+
+                        pacienteTriagem.status = "Aguardando atendimento";
 
                     }
-                );
 
-            if (!paciente) {
+                }
 
-                alert(
-                    "Erro: nenhum paciente selecionado para triagem."
-                );
+            });
 
-                return;
+            if (!classificado) {
 
-            }
-
-            // Só classifica quem ainda aguarda triagem
-
-            if (
-                paciente.status !==
-                "Aguardando triagem"
-            ) {
-
-                alert(
-                    "Erro: este paciente já foi classificado."
-                );
-
-                btnConfirmar.disabled =
-                    true;
+                btnConfirmar.disabled = !podeConfirmar();
 
                 return;
 
             }
-
-            // Atualiza os dados
-
-            paciente.prioridade =
-                prioridadeSelecionada;
-
-            paciente.especialidade =
-                especialidade;
-
-            paciente.sala =
-                sala;
-
-            paciente.observacao =
-                observacao;
-
-            paciente.status =
-                "Aguardando atendimento";
-
-            // O status mudou: a marca de chamado para triagem não vale mais
-
-            delete paciente.chamadoTriagem;
-
-            paciente.horarioTriagem =
-                new Date().toISOString();
-
-            // Salva
-
-            localStorage.setItem(
-                "pacientes",
-                JSON.stringify(pacientes)
-            );
 
             // Impede uma segunda confirmação na mesma tela
 
-            btnConfirmar.disabled =
-                true;
+            pacienteTriagem = classificado;
+
+            btnConfirmar.disabled = true;
 
             alert(
                 "Classificação realizada com sucesso!\n\n" +
-
-                "Código: " +
-                paciente.codigo +
-
-                "\nPaciente: " +
-                paciente.nome +
-
-                "\nClassificação: " +
-                paciente.prioridade +
-
-                "\nEspecialidade: " +
-                paciente.especialidade +
-
-                "\nSala: " +
-                (
-                    paciente.sala ||
-                    "Não informada"
-                )
+                "Código: " + classificado.codigo +
+                "\nPaciente: " + classificado.nome +
+                "\nClassificação: " + classificado.prioridade +
+                "\nEspecialidade: " + classificado.especialidade +
+                "\nSala: " + (classificado.sala || "Não informada") +
+                (classificado.posicao
+                    ? "\n\nPosição na fila de atendimento: " + classificado.posicao + "º"
+                    : "")
             );
+
+            window.location.href = "fila-triagem.html";
 
         }
     );
@@ -923,73 +1094,215 @@ if (btnConfirmar) {
 }
 
 
-// FILA DE TRIAGEM
+// FILA DE TRIAGEM (fila-triagem.html)
+// A ordem vem do servidor (ArrayDeque, ordem de chegada).
 
 const listaPacientes =
-    document.getElementById(
-        "listaPacientes"
-    );
+    document.getElementById("listaPacientes");
 
 const quantidadePacientes =
-    document.getElementById(
-        "quantidadePacientes"
-    );
+    document.getElementById("quantidadePacientes");
 
 const semPacientes =
-    document.getElementById(
-        "semPacientes"
-    );
+    document.getElementById("semPacientes");
+
+let ultimaFilaTriagem = null;
 
 if (listaPacientes) {
 
-    carregarFilaTriagem();
+    // Botões da lista (a lista é redesenhada, então o clique é tratado no contêiner)
 
-    // Atualiza o tempo de espera a cada minuto
+    listaPacientes.addEventListener(
+        "click",
+        function (evento) {
 
-    setInterval(
-        carregarFilaTriagem,
-        60000
+            const botao = evento.target.closest("button[data-acao]");
+
+            if (!botao || !listaPacientes.contains(botao)) {
+
+                return;
+
+            }
+
+            const codigo = botao.getAttribute("data-codigo");
+
+            if (botao.dataset.acao === "chamar") {
+
+                chamarParaTriagem(botao, codigo);
+
+            } else {
+
+                // Continuar a triagem de quem já foi chamado,
+                // ou iniciar a de um paciente fora da vez
+
+                window.location.href =
+                    "triagem.html?codigo=" + encodeURIComponent(codigo);
+
+            }
+
+        }
+    );
+
+    inicioPagina.then(
+        function () {
+
+            atualizarSempre(carregarFilaTriagem, INTERVALO_FILAS);
+
+        }
     );
 
 }
 
+async function chamarParaTriagem(botao, codigoEsperado) {
 
-function carregarFilaTriagem() {
+    let chamado;
 
-    const pacientes =
-        lerPacientes();
+    const concluiu = await comBotao(botao, async function () {
 
-    const pacientesAguardando =
+        try {
+
+            // Tira o primeiro da fila (pollFirst do ArrayDeque) e anuncia no painel
+
+            chamado = await api("/fila-triagem/chamar", { metodo: "POST" });
+
+            return true;
+
+        } catch (erro) {
+
+            alert(mensagemErro("chamar o paciente", erro));
+
+            return false;
+
+        }
+
+    });
+
+    if (!concluiu) {
+
+        return;
+
+    }
+
+    if (!chamado) {
+
+        alert("Não há pacientes aguardando triagem.");
+
+        carregarFilaTriagem();
+
+        return;
+
+    }
+
+    if (chamado.codigo !== codigoEsperado) {
+
+        alert(
+            "A fila mudou em outra tela. O primeiro da fila agora era " +
+            chamado.codigo + " (" + chamado.nome + "), que foi chamado."
+        );
+
+    }
+
+    window.location.href =
+        "triagem.html?codigo=" + encodeURIComponent(chamado.codigo);
+
+}
+
+async function carregarFilaTriagem() {
+
+    let fila;
+    let pacientes;
+
+    try {
+
+        const respostas = await Promise.all([
+            api("/fila-triagem"),
+            api("/pacientes")
+        ]);
+
+        fila = respostas[0] || [];
+
+        pacientes = respostas[1] || [];
+
+        if (await verificarNovoDia(pacientes)) {
+
+            return carregarFilaTriagem();
+
+        }
+
+    } catch (erro) {
+
+        if (ultimaFilaTriagem === null) {
+
+            if (semPacientes) {
+
+                semPacientes.style.display = "none";
+
+            }
+
+            listaPacientes.innerHTML =
+                htmlAviso(
+                    "Não foi possível carregar a fila",
+                    erro instanceof ErroApi && erro.status === 0
+                        ? "O servidor está offline. A fila aparece sozinha quando ele voltar."
+                        : erro.message
+                );
+
+            ultimaFilaTriagem = "";
+
+        }
+
+        throw erro;
+
+    }
+
+    // Chamados para a triagem e ainda não classificados: já saíram da fila
+
+    const emTriagem =
         pacientes.filter(
             function (paciente) {
 
-                return paciente.status ===
-                    "Aguardando triagem";
+                return paciente.status === "Aguardando triagem" &&
+                    paciente.horarioChamadaTriagem &&
+                    !paciente.posicao;
 
             }
         );
 
-    pacientesAguardando.sort(
-        compararChegada
-    );
+    // Só redesenha se algo mudou (ou a cada minuto, para o tempo de espera)
 
-    if (quantidadePacientes) {
+    const chave =
+        JSON.stringify([fila, emTriagem]) +
+        Math.floor(Date.now() / 60000);
 
-        quantidadePacientes.textContent =
-            pacientesAguardando.length;
+    if (chave === ultimaFilaTriagem) {
+
+        return;
 
     }
 
-    listaPacientes.innerHTML = "";
+    // Não redesenha com um pedido em andamento
 
-    if (
-        pacientesAguardando.length === 0
-    ) {
+    if (listaPacientes.querySelector("[data-ocupado='1']")) {
+
+        return;
+
+    }
+
+    ultimaFilaTriagem = chave;
+
+    if (quantidadePacientes) {
+
+        quantidadePacientes.textContent = fila.length;
+
+    }
+
+    if (fila.length === 0 && emTriagem.length === 0) {
+
+        listaPacientes.innerHTML = "";
 
         if (semPacientes) {
 
-            semPacientes.style.display =
-                "flex";
+            semPacientes.style.display = "flex";
 
         }
 
@@ -999,1510 +1312,859 @@ function carregarFilaTriagem() {
 
     if (semPacientes) {
 
-        semPacientes.style.display =
-            "none";
+        semPacientes.style.display = "none";
 
     }
 
-    pacientesAguardando.forEach(
-        function (paciente) {
-
-            const card =
-                document.createElement(
-                    "div"
-                );
-
-            card.className =
-                "patient-card";
-
-            card.innerHTML = `
-
-                <div class="patient-code">
-
-                    <span>Senha</span>
-
-                    <strong>
-                        ${escaparHTML(paciente.codigo)}
-                    </strong>
-
-                </div>
-
-                <div class="patient-info">
-
-                    <h3>
-                        ${escaparHTML(paciente.nome)}
-                    </h3>
-
-                    <p>
-                        <i class="bi bi-chat-left-text"></i>
-                        ${escaparHTML(paciente.queixa)}
-                    </p>
-
-                </div>
-
-                <div class="patient-time">
-
-                    <span>
-                        Chegada
-                    </span>
-
-                    <strong>
-                        ${formatarHorario(
-                            paciente.horarioChegada
-                        )}
-                    </strong>
-
-                    <small class="tempo-espera">
-
-                        ${calcularEspera(
-                            paciente.horarioChegada
-                        )}
-
-                    </small>
-
-                </div>
-
-                <div class="patient-actions">
-
-                    <button
-                        type="button"
-                        class="btn-iniciar"
-                        data-codigo="${escaparHTML(paciente.codigo)}">
-
-                        <i class="bi bi-play-fill"></i>
-
-                        Iniciar triagem
-
-                    </button>
-
-                    <button
-                        type="button"
-                        class="btn-remover"
-                        data-codigo="${escaparHTML(paciente.codigo)}"
-                        title="Remover paciente">
-
-                        <i class="bi bi-trash3"></i>
-
-                    </button>
-
-                </div>
-
-            `;
-
-            listaPacientes.appendChild(
-                card
-            );
-
-        }
-    );
-
-    const botoes =
-        document.querySelectorAll(
-            ".btn-iniciar"
-        );
-
-    botoes.forEach(
-        function (botao) {
-
-            botao.addEventListener(
-                "click",
-                function () {
-
-                    const codigo =
-                        botao.getAttribute(
-                            "data-codigo"
-                        );
-
-                    localStorage.setItem(
-                        "pacienteEmTriagem",
-                        codigo
-                    );
-
-                    // Registra a chamada para o painel da TV
-
-                    const pacientesAtuais =
-                        lerPacientes();
-
-                    const pacienteIniciado =
-                        pacientesAtuais.find(
-                            function (p) {
-
-                                return p.codigo === codigo;
-
-                            }
-                        );
-
-                    if (pacienteIniciado) {
-
-                        pacienteIniciado.chamadoTriagem =
-                            new Date().toISOString();
-
-                        localStorage.setItem(
-                            "pacientes",
-                            JSON.stringify(pacientesAtuais)
-                        );
-
-                        salvarUltimaChamada(
-                            pacienteIniciado,
-                            "triagem"
-                        );
-
-                    }
-
-                    window.location.href =
-                        "triagem.html";
-
-                }
-            );
-
-        }
-    );
-
-    const botoesRemover =
-        document.querySelectorAll(
-            ".btn-remover"
-        );
-
-    botoesRemover.forEach(
-        function (botao) {
-
-            botao.addEventListener(
-                "click",
-                function () {
-
-                    const codigo =
-                        botao.getAttribute(
-                            "data-codigo"
-                        );
-
-                    const pacientes =
-                        lerPacientes();
-
-                    const paciente =
-                        pacientes.find(
-                            function (p) {
-
-                                return p.codigo ===
-                                    codigo;
-
-                            }
-                        );
-
-                    if (!paciente) {
-
-                        return;
-
-                    }
-
-                    const confirmar =
-                        confirm(
-                            "Tem certeza que deseja remover o paciente " +
-                            paciente.nome +
-                            " da fila?"
-                        );
-
-                    if (!confirmar) {
-
-                        return;
-
-                    }
-
-                    const novaLista =
-                        pacientes.filter(
-                            function (p) {
-
-                                return p.codigo !==
-                                    codigo;
-
-                            }
-                        );
-
-                    localStorage.setItem(
-                        "pacientes",
-                        JSON.stringify(
-                            novaLista
-                        )
-                    );
-
-                    carregarFilaTriagem();
-
-                }
-            );
-
-        }
-    );
-
-}
-
-
-// FORMATAR HORÁRIO
-
-function formatarHorario(data) {
-
-    const dataObj =
-        new Date(data);
-
-    if (isNaN(dataObj.getTime())) {
-
-        return "--:--";
-
-    }
-
-    const horas =
-        String(
-            dataObj.getHours()
-        ).padStart(2, "0");
-
-    const minutos =
-        String(
-            dataObj.getMinutes()
-        ).padStart(2, "0");
-
-    return `${horas}:${minutos}`;
-
-}
-
-
-// TEMPO DE ESPERA
-
-function calcularEspera(data) {
-
-    const chegada =
-        new Date(data);
-
-    if (isNaN(chegada.getTime())) {
-
-        return "Sem horário de chegada";
-
-    }
-
-    const agora =
-        new Date();
-
-    const diferenca =
-        agora - chegada;
-
-    const minutos =
-        Math.floor(
-            diferenca / 60000
-        );
-
-    if (minutos < 1) {
-
-        return "Agora";
-
-    }
-
-    if (minutos < 60) {
-
-        return `${minutos} min aguardando`;
-
-    }
-
-    const horas =
-        Math.floor(
-            minutos / 60
-        );
-
-    const minutosRestantes =
-        minutos % 60;
-
-    if (minutosRestantes === 0) {
-
-        return `${horas}h aguardando`;
-
-    }
-
-    return `${horas}h ${minutosRestantes}min aguardando`;
-
-}
-
-
-// DASHBOARD DA EQUIPE
-
-const totalPacientes =
-    document.getElementById("totalPacientes");
-
-const aguardandoTriagem =
-    document.getElementById("aguardandoTriagem");
-
-const aguardandoAtendimento =
-    document.getElementById("aguardandoAtendimento");
-
-const emAtendimento =
-    document.getElementById("emAtendimento");
-
-const listaAtendimento =
-    document.getElementById("listaAtendimento");
-
-const semAtendimento =
-    document.getElementById("semAtendimento");
-
-
-// Variáveis dos gráficos
-
-let graficoAtendimentos = null;
-let graficoRisco = null;
-let graficoQueixas = null;
-let graficoIdade = null;
-
-
-// Verifica a data atual
-
-function obterDataHoje() {
-
-    const hoje = new Date();
-
-    const ano = hoje.getFullYear();
-
-    const mes = String(
-        hoje.getMonth() + 1
-    ).padStart(2, "0");
-
-    const dia = String(
-        hoje.getDate()
-    ).padStart(2, "0");
-
-    return `${ano}-${mes}-${dia}`;
-}
-
-
-// Cria o resumo do dia
-
-function criarResumoDoDia(pacientes, data) {
-
-    const resumo = {
-
-        data: data,
-
-        // Conta só quem já foi atendido
-
-        total: pacientes.filter(
+    const cardsEmTriagem =
+        emTriagem.map(
             function (paciente) {
 
-                return paciente.status ===
-                    "Em atendimento";
+                return `
+                    <div class="patient-card em-triagem">
+
+                        <div class="patient-code">
+                            <span>Em triagem</span>
+                            <strong>${escaparHTML(paciente.codigo)}</strong>
+                        </div>
+
+                        <div class="patient-info">
+                            <h3>${escaparHTML(paciente.nome)}</h3>
+                            <p>
+                                <i class="bi bi-chat-left-text"></i>
+                                ${escaparHTML(paciente.queixa)}
+                            </p>
+                        </div>
+
+                        <div class="patient-time">
+                            <span>Chamado</span>
+                            <strong>${formatarHorario(paciente.horarioChamadaTriagem)}</strong>
+                            <small class="tempo-espera">${calcularEspera(paciente.horarioChegada)}</small>
+                        </div>
+
+                        <div class="patient-actions">
+                            <button
+                                type="button"
+                                class="btn-iniciar"
+                                data-acao="continuar"
+                                data-codigo="${escaparHTML(paciente.codigo)}">
+                                <i class="bi bi-clipboard2-pulse"></i>
+                                Continuar triagem
+                            </button>
+                        </div>
+
+                    </div>
+                `;
 
             }
-        ).length,
+        );
 
-        queixas: {},
+    const cardsFila =
+        fila.map(
+            function (paciente, indice) {
 
-        idades: {
-            "0-12": 0,
-            "13-17": 0,
-            "18-29": 0,
-            "30-59": 0,
-            "60+": 0
-        },
+                const primeiro = indice === 0;
 
-        riscos: {
-            Vermelho: 0,
-            Laranja: 0,
-            Amarelo: 0,
-            Verde: 0,
-            Azul: 0
+                const botao =
+                    primeiro
+                        ? `
+                            <button
+                                type="button"
+                                class="btn-iniciar"
+                                data-acao="chamar"
+                                data-codigo="${escaparHTML(paciente.codigo)}"
+                                title="Tira o primeiro da fila e chama no painel">
+                                <i class="bi bi-megaphone-fill"></i>
+                                Chamar para triagem
+                            </button>
+                        `
+                        : `
+                            <button
+                                type="button"
+                                class="btn-iniciar secundario"
+                                data-acao="iniciar"
+                                data-codigo="${escaparHTML(paciente.codigo)}"
+                                title="Iniciar a triagem fora da ordem da fila">
+                                <i class="bi bi-play-fill"></i>
+                                Iniciar triagem
+                            </button>
+                        `;
+
+                return `
+                    <div class="patient-card">
+
+                        <div class="patient-code">
+                            <span>${escaparHTML(paciente.posicao || indice + 1)}º · Senha</span>
+                            <strong>${escaparHTML(paciente.codigo)}</strong>
+                        </div>
+
+                        <div class="patient-info">
+                            <h3>${escaparHTML(paciente.nome)}</h3>
+                            <p>
+                                <i class="bi bi-chat-left-text"></i>
+                                ${escaparHTML(paciente.queixa)}
+                            </p>
+                        </div>
+
+                        <div class="patient-time">
+                            <span>Chegada</span>
+                            <strong>${formatarHorario(paciente.horarioChegada)}</strong>
+                            <small class="tempo-espera">${calcularEspera(paciente.horarioChegada)}</small>
+                        </div>
+
+                        <div class="patient-actions">
+                            ${botao}
+                        </div>
+
+                    </div>
+                `;
+
+            }
+        );
+
+    listaPacientes.innerHTML =
+        cardsEmTriagem.concat(cardsFila).join("");
+
+}
+
+
+// DASHBOARD DA EQUIPE (dashboard.html)
+
+const totalPacientes = document.getElementById("totalPacientes");
+const aguardandoTriagem = document.getElementById("aguardandoTriagem");
+const aguardandoAtendimento = document.getElementById("aguardandoAtendimento");
+const emAtendimento = document.getElementById("emAtendimento");
+const listaAtendimento = document.getElementById("listaAtendimento");
+const semAtendimento = document.getElementById("semAtendimento");
+const listaEmAtendimento = document.getElementById("listaEmAtendimento");
+const semEmAtendimento = document.getElementById("semEmAtendimento");
+
+// Gráficos já desenhados, por id do canvas
+const graficos = {};
+
+// Últimos dados recebidos (o Chart.js reserva redesenha com eles)
+let dadosDashboard = null;
+
+let chaveListaAtendimento = null;
+let chaveListaEmAtendimento = null;
+
+// Atualização imediata depois de uma ação (definida quando o dashboard inicia)
+let atualizarDashboard = function () {};
+
+if (totalPacientes) {
+
+    // Alterar prioridade (select) e finalizar (botão)
+
+    if (listaAtendimento) {
+
+        listaAtendimento.addEventListener(
+            "change",
+            function (evento) {
+
+                const seletor = evento.target.closest("select[data-codigo]");
+
+                if (seletor) {
+
+                    alterarPrioridade(seletor);
+
+                }
+
+            }
+        );
+
+    }
+
+    if (listaEmAtendimento) {
+
+        listaEmAtendimento.addEventListener(
+            "click",
+            function (evento) {
+
+                const botao = evento.target.closest("button[data-acao='finalizar']");
+
+                if (botao) {
+
+                    finalizarAtendimento(botao);
+
+                }
+
+            }
+        );
+
+    }
+
+    inicioPagina.then(
+        function () {
+
+            atualizarDashboard = atualizarSempre(carregarDashboard, INTERVALO_FILAS);
+
         }
+    );
 
-    };
+}
 
+async function alterarPrioridade(seletor) {
 
-    pacientes.forEach(function (paciente) {
+    const codigo = seletor.getAttribute("data-codigo");
 
-        // Conta as queixas
+    const anterior = seletor.getAttribute("data-atual");
 
-        const queixa =
-            paciente.queixa || "Não informado";
+    const nova = seletor.value;
 
-        resumo.queixas[queixa] =
-            (resumo.queixas[queixa] || 0) + 1;
+    if (nova === anterior) {
 
+        return;
 
-        // Conta as idades
+    }
 
-        const idade =
-            Number(paciente.idade);
+    await comBotao(seletor, async function () {
 
-        if (
-            paciente.idade === "" ||
-            isNaN(idade) ||
-            idade < 0
-        ) {
+        try {
 
-            // Idade inválida não entra no gráfico
+            const paciente = await api(
+                "/pacientes/" + encodeURIComponent(codigo) + "/prioridade",
+                { metodo: "PUT", corpo: { prioridade: nova } }
+            );
 
-        } else if (idade <= 12) {
+            seletor.setAttribute("data-atual", paciente.prioridade);
 
-            resumo.idades["0-12"]++;
+        } catch (erro) {
 
-        } else if (idade <= 17) {
+            seletor.value = anterior;
 
-            resumo.idades["13-17"]++;
-
-        } else if (idade <= 29) {
-
-            resumo.idades["18-29"]++;
-
-        } else if (idade <= 59) {
-
-            resumo.idades["30-59"]++;
-
-        } else if (idade >= 60) {
-
-            resumo.idades["60+"]++;
-
-        }
-
-
-        // Conta as classificações
-
-        if (
-            paciente.prioridade &&
-            resumo.riscos[paciente.prioridade] !== undefined
-        ) {
-
-            resumo.riscos[paciente.prioridade]++;
+            alert(mensagemErro("alterar a prioridade", erro));
 
         }
 
     });
 
-    return resumo;
+    // Mostra a nova posição na hora
+
+    chaveListaAtendimento = null;
+
+    atualizarDashboard();
+
 }
 
+async function finalizarAtendimento(botao) {
 
-// Guarda o dia anterior no histórico
+    const codigo = botao.getAttribute("data-codigo");
 
-function verificarNovoDia() {
+    const nome = botao.getAttribute("data-nome") || "";
 
-    const hoje =
-        obterDataHoje();
-
-    const ultimaData =
-        localStorage.getItem(
-            "ultimaDataSistema"
-        );
-
-
-    // Primeiro acesso ao sistema
-
-    if (!ultimaData) {
-
-        localStorage.setItem(
-            "ultimaDataSistema",
-            hoje
-        );
+    if (!confirm("Finalizar o atendimento de " + codigo + " " + nome + "?")) {
 
         return;
+
     }
 
+    await comBotao(botao, async function () {
 
-    // Continua no mesmo dia
+        try {
 
-    if (ultimaData === hoje) {
-        return;
-    }
-
-
-    // Recupera os pacientes do dia anterior
-
-    const pacientes =
-        lerPacientes();
-
-
-    // Só os já atendidos vão para o histórico.
-    // Quem ainda aguarda triagem ou atendimento continua na fila.
-
-    const atendidos =
-        pacientes.filter(
-            function (paciente) {
-
-                return paciente.status ===
-                    "Em atendimento";
-
-            }
-        );
-
-    const aguardando =
-        pacientes.filter(
-            function (paciente) {
-
-                return paciente.status !==
-                    "Em atendimento";
-
-            }
-        );
-
-
-    // Cria o histórico
-
-    if (atendidos.length > 0) {
-
-        const historico =
-            lerLista("historicoAtendimentos");
-
-
-        const resumo =
-            criarResumoDoDia(
-                atendidos,
-                ultimaData
+            await api(
+                "/pacientes/" + encodeURIComponent(codigo) + "/finalizacao",
+                { metodo: "POST" }
             );
 
+        } catch (erro) {
 
-        const indice =
-            historico.findIndex(
-                function (item) {
-
-                    return item.data === ultimaData;
-
-                }
-            );
-
-
-        if (indice >= 0) {
-
-            historico[indice] =
-                resumo;
-
-        } else {
-
-            historico.push(resumo);
+            alert(mensagemErro("finalizar o atendimento", erro));
 
         }
 
+    });
 
-        localStorage.setItem(
-            "historicoAtendimentos",
-            JSON.stringify(historico)
-        );
+    chaveListaEmAtendimento = null;
+
+    atualizarDashboard();
+
+}
+
+async function carregarDashboard() {
+
+    let estatisticas;
+    let pacientes;
+    let filaAtendimento;
+    let historico;
+
+    try {
+
+        const respostas = await Promise.all([
+            api("/estatisticas"),
+            api("/pacientes"),
+            api("/fila-atendimento"),
+            api("/historico")
+        ]);
+
+        estatisticas = respostas[0];
+
+        pacientes = respostas[1] || [];
+
+        filaAtendimento = respostas[2] || [];
+
+        historico = respostas[3] || [];
+
+        if (await verificarNovoDia(pacientes)) {
+
+            return carregarDashboard();
+
+        }
+
+    } catch (erro) {
+
+        if (dadosDashboard === null && listaAtendimento) {
+
+            semAtendimento.style.display = "none";
+
+            listaAtendimento.innerHTML =
+                htmlAviso(
+                    "Não foi possível carregar o dashboard",
+                    erro instanceof ErroApi && erro.status === 0
+                        ? "O servidor está offline. Os dados aparecem sozinhos quando ele voltar."
+                        : erro.message
+                );
+
+            chaveListaAtendimento = null;
+
+        }
+
+        throw erro;
 
     }
 
+    dadosDashboard = {
+        estatisticas: estatisticas,
+        pacientes: pacientes,
+        historico: historico
+    };
 
-    // No dia novo, quem ainda aguarda pode ser chamado de novo
 
-    aguardando.forEach(
+    // CONTADORES (GET /api/estatisticas)
+
+    // Atendimentos do dia: "Em atendimento" + "Atendido"
+    totalPacientes.textContent = estatisticas.atendidos;
+
+    aguardandoTriagem.textContent = estatisticas.aguardandoTriagem;
+
+    aguardandoAtendimento.textContent = estatisticas.aguardandoAtendimento;
+
+    emAtendimento.textContent = estatisticas.emAtendimento;
+
+    CORES.forEach(
+        function (cor) {
+
+            const elemento = document.getElementById("total" + cor);
+
+            if (elemento) {
+
+                elemento.textContent = estatisticas.porCor[cor] || 0;
+
+            }
+
+        }
+    );
+
+
+    // FILA DE ATENDIMENTO, na ordem do servidor (PriorityQueue)
+
+    desenharFilaAtendimento(filaAtendimento);
+
+
+    // PACIENTES EM ATENDIMENTO
+
+    desenharEmAtendimento(
+        pacientes.filter(
+            function (paciente) {
+
+                return paciente.status === "Em atendimento";
+
+            }
+        )
+    );
+
+
+    // GRÁFICOS E INDICADORES
+
+    atualizarGraficos();
+
+}
+
+function desenharFilaAtendimento(fila) {
+
+    if (!listaAtendimento) {
+
+        return;
+
+    }
+
+    const chave = JSON.stringify(fila);
+
+    // Não redesenha se nada mudou, nem com o select aberto ou um pedido em andamento
+
+    if (
+        chave === chaveListaAtendimento ||
+        listaAtendimento.contains(document.activeElement) ||
+        listaAtendimento.querySelector("[data-ocupado='1']")
+    ) {
+
+        return;
+
+    }
+
+    chaveListaAtendimento = chave;
+
+    if (fila.length === 0) {
+
+        listaAtendimento.innerHTML = "";
+
+        semAtendimento.style.display = "block";
+
+        return;
+
+    }
+
+    semAtendimento.style.display = "none";
+
+    listaAtendimento.innerHTML =
+        fila.map(
+            function (paciente, indice) {
+
+                const opcoes =
+                    CORES.map(
+                        function (cor) {
+
+                            return `<option value="${cor}"${cor === paciente.prioridade ? " selected" : ""}>${cor}</option>`;
+
+                        }
+                    ).join("");
+
+                const local =
+                    [paciente.especialidade, paciente.sala]
+                        .filter(Boolean)
+                        .join(" · ") || "Não informado";
+
+                return `
+                    <div class="dashboard-patient">
+
+                        <div class="dashboard-patient-code">
+                            ${escaparHTML(paciente.codigo)}
+                        </div>
+
+                        <div class="dashboard-patient-info">
+                            <strong>${escaparHTML(paciente.posicao || indice + 1)}º · ${escaparHTML(paciente.nome)}</strong>
+                            <span>
+                                Chegada ${formatarHorario(paciente.horarioChegada)} ·
+                                Queixa: ${escaparHTML(paciente.queixa)}
+                            </span>
+                        </div>
+
+                        <div class="dashboard-patient-priority" data-cor="${escaparHTML(paciente.prioridade)}">
+                            ${escaparHTML(paciente.prioridade)}
+                        </div>
+
+                        <div class="dashboard-patient-specialty">
+                            ${escaparHTML(local)}
+                        </div>
+
+                        <div>
+                            <select
+                                class="form-select form-select-sm seletor-prioridade"
+                                data-codigo="${escaparHTML(paciente.codigo)}"
+                                data-atual="${escaparHTML(paciente.prioridade)}"
+                                aria-label="Alterar prioridade de ${escaparHTML(paciente.codigo)}"
+                                title="Alterar prioridade">
+                                ${opcoes}
+                            </select>
+                        </div>
+
+                    </div>
+                `;
+
+            }
+        ).join("");
+
+}
+
+function desenharEmAtendimento(pacientes) {
+
+    if (!listaEmAtendimento) {
+
+        return;
+
+    }
+
+    const chave = JSON.stringify(pacientes);
+
+    if (
+        chave === chaveListaEmAtendimento ||
+        listaEmAtendimento.querySelector("[data-ocupado='1']")
+    ) {
+
+        return;
+
+    }
+
+    chaveListaEmAtendimento = chave;
+
+    if (pacientes.length === 0) {
+
+        listaEmAtendimento.innerHTML = "";
+
+        if (semEmAtendimento) {
+
+            semEmAtendimento.style.display = "block";
+
+        }
+
+        return;
+
+    }
+
+    if (semEmAtendimento) {
+
+        semEmAtendimento.style.display = "none";
+
+    }
+
+    listaEmAtendimento.innerHTML =
+        pacientes.map(
+            function (paciente) {
+
+                const espera =
+                    paciente.tempoEsperaMinutos === null ||
+                    paciente.tempoEsperaMinutos === undefined
+                        ? ""
+                        : " · Esperou " + paciente.tempoEsperaMinutos + " min";
+
+                return `
+                    <div class="dashboard-patient">
+
+                        <div class="dashboard-patient-code">
+                            ${escaparHTML(paciente.codigo)}
+                        </div>
+
+                        <div class="dashboard-patient-info">
+                            <strong>${escaparHTML(paciente.nome)}</strong>
+                            <span>
+                                Início ${formatarHorario(paciente.horarioAtendimento)}${escaparHTML(espera)}
+                            </span>
+                        </div>
+
+                        <div class="dashboard-patient-priority" data-cor="${escaparHTML(paciente.prioridade)}">
+                            ${escaparHTML(paciente.prioridade)}
+                        </div>
+
+                        <div class="dashboard-patient-specialty">
+                            ${escaparHTML([paciente.especialidade, paciente.sala].filter(Boolean).join(" · ") || "Não informado")}
+                        </div>
+
+                        <div>
+                            <button
+                                type="button"
+                                class="btn-iniciar"
+                                data-acao="finalizar"
+                                data-codigo="${escaparHTML(paciente.codigo)}"
+                                data-nome="${escaparHTML(paciente.nome)}">
+                                <i class="bi bi-check2-circle"></i>
+                                Finalizar
+                            </button>
+                        </div>
+
+                    </div>
+                `;
+
+            }
+        ).join("");
+
+}
+
+// Conta queixas e faixas etárias dos pacientes do dia
+
+function resumirPacientes(pacientes) {
+
+    const resumo = {
+        queixas: {},
+        idades: { "0-12": 0, "13-17": 0, "18-29": 0, "30-59": 0, "60+": 0 }
+    };
+
+    pacientes.forEach(
         function (paciente) {
 
-            delete paciente.chamadoTriagem;
+            const queixa =
+                String(paciente.queixa || "").trim() || "Não informado";
+
+            resumo.queixas[queixa] = (resumo.queixas[queixa] || 0) + 1;
+
+            const idade = Number(paciente.idade);
+
+            if (!Number.isFinite(idade) || idade < 0) {
+
+                return;
+
+            }
+
+            const faixa =
+                idade <= 12 ? "0-12"
+                    : idade <= 17 ? "13-17"
+                        : idade <= 29 ? "18-29"
+                            : idade <= 59 ? "30-59"
+                                : "60+";
+
+            resumo.idades[faixa]++;
 
         }
     );
 
-
-    // Tira da lista só os pacientes já atendidos
-
-    localStorage.setItem(
-        "pacientes",
-        JSON.stringify(aguardando)
-    );
-
-    localStorage.removeItem(
-        "ultimaChamada"
-    );
-
-
-    // Define o novo dia
-
-    localStorage.setItem(
-        "ultimaDataSistema",
-        hoje
-    );
+    return resumo;
 
 }
 
+// Item com o maior valor de um objeto { nome: quantidade }; null se todos são zero
 
-// A verificação do dia roda no início do arquivo,
-// antes de qualquer lista ser desenhada.
+function maiorItem(objeto) {
 
+    const lista =
+        Object.entries(objeto)
+            .filter(function (item) { return item[1] > 0; })
+            .sort(function (a, b) { return b[1] - a[1]; });
 
-// Só executa se estiver no Dashboard
-
-if (totalPacientes) {
-
-    carregarDashboard();
+    return lista.length > 0 ? lista[0][0] : null;
 
 }
 
+// Desenha o gráfico ou só troca os dados, sem piscar a cada atualização
 
-// Carrega o Dashboard
+function desenharGrafico(id, configuracao) {
 
-function carregarDashboard() {
+    const canvas = document.getElementById(id);
 
-    const pacientes =
-        lerPacientes();
+    if (!canvas) {
 
+        return;
 
-    // CONTADORES
+    }
 
-    // Atendimentos do dia: só quem já foi chamado para consulta
+    const existente = graficos[id];
 
-    totalPacientes.textContent =
-        pacientes.filter(
-            function (paciente) {
+    if (existente) {
 
-                return paciente.status ===
-                    "Em atendimento";
+        existente.data.labels = configuracao.data.labels;
 
-            }
-        ).length;
+        existente.data.datasets.forEach(
+            function (dataset, indice) {
 
-
-    aguardandoTriagem.textContent =
-        pacientes.filter(
-            function (paciente) {
-
-                return paciente.status ===
-                    "Aguardando triagem";
-
-            }
-        ).length;
-
-
-    aguardandoAtendimento.textContent =
-        pacientes.filter(
-            function (paciente) {
-
-                return paciente.status ===
-                    "Aguardando atendimento";
-
-            }
-        ).length;
-
-
-    emAtendimento.textContent =
-        pacientes.filter(
-            function (paciente) {
-
-                return paciente.status ===
-                    "Em atendimento";
-
-            }
-        ).length;
-
-
-    // CLASSIFICAÇÕES
-
-    const vermelho =
-        contarRisco(
-            pacientes,
-            "Vermelho"
-        );
-
-    const laranja =
-        contarRisco(
-            pacientes,
-            "Laranja"
-        );
-
-    const amarelo =
-        contarRisco(
-            pacientes,
-            "Amarelo"
-        );
-
-    const verde =
-        contarRisco(
-            pacientes,
-            "Verde"
-        );
-
-    const azul =
-        contarRisco(
-            pacientes,
-            "Azul"
-        );
-
-
-    document.getElementById(
-        "totalVermelho"
-    ).textContent = vermelho;
-
-    document.getElementById(
-        "totalLaranja"
-    ).textContent = laranja;
-
-    document.getElementById(
-        "totalAmarelo"
-    ).textContent = amarelo;
-
-    document.getElementById(
-        "totalVerde"
-    ).textContent = verde;
-
-    document.getElementById(
-        "totalAzul"
-    ).textContent = azul;
-
-
-    // PACIENTES AGUARDANDO ATENDIMENTO
-
-    const pacientesAtendimento =
-        pacientes.filter(
-            function (paciente) {
-
-                return paciente.status ===
-                    "Aguardando atendimento";
+                dataset.data = configuracao.data.datasets[indice].data;
 
             }
         );
 
+        existente.update();
 
-    // Mesma ordem do painel: prioridade e, empatando, chegada
+        return;
 
-    pacientesAtendimento.sort(
-        compararPrioridade
-    );
+    }
 
+    graficos[id] = new Chart(canvas, configuracao);
 
-    listaAtendimento.innerHTML = "";
+}
 
+// Também chamada pelo dashboard.html quando o Chart.js reserva termina de carregar
 
-    if (pacientesAtendimento.length === 0) {
+function atualizarGraficos() {
 
-        semAtendimento.style.display =
-            "block";
+    if (!dadosDashboard) {
+
+        return;
+
+    }
+
+    const estatisticas = dadosDashboard.estatisticas;
+
+    const resumoHoje = resumirPacientes(dadosDashboard.pacientes);
+
+    const hoje = dataServidor || obterDataHoje();
+
+    // Histórico dos dias encerrados (GET /api/historico) + os atendidos de hoje.
+    // Se hoje já foi encerrado uma vez, os dois totais se somam.
+
+    const dias =
+        dadosDashboard.historico
+            .filter(function (item) { return typeof item.data === "string"; })
+            .map(function (item) { return { data: item.data, total: Number(item.total) || 0 }; });
+
+    const diaHoje =
+        dias.find(function (item) { return item.data === hoje; });
+
+    if (diaHoje) {
+
+        diaHoje.total += estatisticas.atendidos;
 
     } else {
 
-        semAtendimento.style.display =
-            "none";
-
-
-        pacientesAtendimento.forEach(
-            function (paciente) {
-
-                const card =
-                    document.createElement("div");
-
-
-                card.className =
-                    "dashboard-patient";
-
-
-                card.innerHTML = `
-
-                    <div class="dashboard-patient-code">
-                        ${escaparHTML(paciente.codigo)}
-                    </div>
-
-                    <div class="dashboard-patient-info">
-
-                        <strong>
-                            ${escaparHTML(paciente.nome)}
-                        </strong>
-
-                        <span>
-                            Queixa: ${escaparHTML(paciente.queixa)}
-                        </span>
-
-                    </div>
-
-                    <div class="dashboard-patient-priority">
-                        ${escaparHTML(paciente.prioridade)}
-                    </div>
-
-                    <div class="dashboard-patient-specialty">
-                        ${escaparHTML(paciente.especialidade || "Não informado")}
-                    </div>
-
-                    <div>
-
-                        <span class="dashboard-status">
-                            Aguardando atendimento
-                        </span>
-
-                    </div>
-
-                `;
-
-
-                listaAtendimento.appendChild(
-                    card
-                );
-
-            }
-        );
+        dias.push({ data: hoje, total: estatisticas.atendidos });
 
     }
 
+    dias.sort(function (a, b) { return a.data.localeCompare(b.data); });
 
-    // Atualiza os gráficos
-
-    atualizarGraficos(pacientes);
-
-}
-
-
-// Conta classificação de risco
-
-function contarRisco(
-    pacientes,
-    risco
-) {
-
-    return pacientes.filter(
-        function (paciente) {
-
-            return paciente.prioridade ===
-                risco;
-
-        }
-    ).length;
-
-}
-
-
-// Atualiza todos os gráficos
-
-function atualizarGraficos(pacientes) {
+    atualizarIndicadores(estatisticas, resumoHoje, dias);
 
     if (typeof Chart === "undefined") {
 
-        // Se o CDN reserva ainda está carregando,
-        // os gráficos são desenhados quando ele terminar.
+        // Se o CDN reserva ainda está carregando, os gráficos são desenhados quando ele terminar.
 
-        if (!window.chartReservaCarregando) {
+        if (!window.chartReservaCarregando && !window.chartAvisado) {
 
-            console.error(
-                "Chart.js não foi carregado."
-            );
+            window.chartAvisado = true;
+
+            console.warn("Chart.js não foi carregado: os gráficos ficam vazios.");
 
         }
 
         return;
+
     }
 
+    const escalaInteira = {
+        y: { beginAtZero: true, ticks: { precision: 0 } }
+    };
 
-    const historico =
-        lerLista("historicoAtendimentos");
+    desenharGrafico("graficoAtendimentos", {
+        type: "bar",
+        data: {
+            labels: dias.map(function (item) {
+                const partes = item.data.split("-");
+                return partes[2] + "/" + partes[1];
+            }),
+            datasets: [{
+                label: "Atendimentos",
+                data: dias.map(function (item) { return item.total; }),
+                borderWidth: 1
+            }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, scales: escalaInteira }
+    });
 
+    desenharGrafico("graficoRisco", {
+        type: "doughnut",
+        data: {
+            labels: CORES,
+            datasets: [{
+                data: CORES.map(function (cor) { return estatisticas.porCor[cor] || 0; }),
+                backgroundColor: ["#dc3545", "#fd7e14", "#ffc107", "#198754", "#0d6efd"],
+                borderWidth: 1
+            }]
+        },
+        options: { responsive: true, maintainAspectRatio: false }
+    });
 
-    const hoje =
-        obterDataHoje();
+    const queixas =
+        Object.entries(resumoHoje.queixas)
+            .sort(function (a, b) { return b[1] - a[1]; })
+            .slice(0, 5);
 
-
-    // Inclui o dia atual
-
-    const resumoHoje =
-        criarResumoDoDia(
-            pacientes,
-            hoje
-        );
-
-
-    const historicoCompleto =
-        historico.filter(
-            function (item) {
-
-                return typeof item.data === "string" &&
-                    item.data !== hoje;
-
-            }
-        );
-
-
-    historicoCompleto.push(
-        resumoHoje
-    );
-
-
-    // Ordena por data
-
-    historicoCompleto.sort(
-        function (a, b) {
-
-            return a.data.localeCompare(
-                b.data
-            );
-
+    desenharGrafico("graficoQueixas", {
+        type: "bar",
+        data: {
+            labels: queixas.map(function (item) { return item[0]; }),
+            datasets: [{
+                label: "Quantidade",
+                data: queixas.map(function (item) { return item[1]; }),
+                borderWidth: 1
+            }]
+        },
+        options: {
+            indexAxis: "y",
+            responsive: true,
+            maintainAspectRatio: false,
+            scales: { x: { beginAtZero: true, ticks: { precision: 0 } } }
         }
-    );
+    });
 
+    const faixas = Object.keys(resumoHoje.idades);
 
-    // Gráfico de atendimentos
-
-    criarGraficoAtendimentos(
-        historicoCompleto
-    );
-
-
-    // Gráfico de risco
-
-    criarGraficoRisco(
-        resumoHoje
-    );
-
-
-    // Gráfico de queixas
-
-    criarGraficoQueixas(
-        resumoHoje
-    );
-
-
-    // Gráfico de idade
-
-    criarGraficoIdade(
-        resumoHoje
-    );
-
-
-    // Indicadores
-
-    atualizarIndicadores(
-        resumoHoje,
-        historicoCompleto
-    );
+    desenharGrafico("graficoIdade", {
+        type: "bar",
+        data: {
+            labels: faixas,
+            datasets: [{
+                label: "Pacientes",
+                data: faixas.map(function (faixa) { return resumoHoje.idades[faixa]; }),
+                borderWidth: 1
+            }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, scales: escalaInteira }
+    });
 
 }
 
+function escreverTexto(id, texto) {
 
-// GRÁFICO DE ATENDIMENTOS
+    const elemento = document.getElementById(id);
 
-function criarGraficoAtendimentos(
-    historico
-) {
+    if (elemento) {
 
-    const canvas =
-        document.getElementById(
-            "graficoAtendimentos"
-        );
-
-
-    if (!canvas) return;
-
-
-    const labels =
-        historico.map(
-            function (item) {
-
-                const partes =
-                    item.data.split("-");
-
-                return partes[2] +
-                    "/" +
-                    partes[1];
-
-            }
-        );
-
-
-    const valores =
-        historico.map(
-            function (item) {
-
-                return item.total;
-
-            }
-        );
-
-
-    if (graficoAtendimentos) {
-
-        graficoAtendimentos.destroy();
-
-    }
-
-
-    graficoAtendimentos =
-        new Chart(
-            canvas,
-            {
-
-                type: "bar",
-
-                data: {
-
-                    labels: labels,
-
-                    datasets: [
-                        {
-
-                            label:
-                                "Atendimentos",
-
-                            data:
-                                valores,
-
-                            borderWidth: 1
-
-                        }
-                    ]
-
-                },
-
-                options: {
-
-                    responsive: true,
-
-                    maintainAspectRatio: false,
-
-                    scales: {
-
-                        y: {
-
-                            beginAtZero: true,
-
-                            ticks: {
-
-                                precision: 0
-
-                            }
-
-                        }
-
-                    }
-
-                }
-
-            }
-        );
-
-}
-
-
-// GRÁFICO DE RISCO
-
-function criarGraficoRisco(
-    resumo
-) {
-
-    const canvas =
-        document.getElementById(
-            "graficoRisco"
-        );
-
-
-    if (!canvas) return;
-
-
-    if (graficoRisco) {
-
-        graficoRisco.destroy();
-
-    }
-
-
-    graficoRisco =
-        new Chart(
-            canvas,
-            {
-
-                type: "doughnut",
-
-                data: {
-
-                    labels: [
-                        "Vermelho",
-                        "Laranja",
-                        "Amarelo",
-                        "Verde",
-                        "Azul"
-                    ],
-
-                   datasets: [
-    {
-
-        data: [
-
-            resumo.riscos.Vermelho,
-
-            resumo.riscos.Laranja,
-
-            resumo.riscos.Amarelo,
-
-            resumo.riscos.Verde,
-
-            resumo.riscos.Azul
-
-        ],
-
-        backgroundColor: [
-            "#dc3545",
-            "#fd7e14",
-            "#ffc107",
-            "#198754",
-            "#0d6efd"
-        ],
-
-        borderWidth: 1
-
-    }
-]
-
-                },
-
-                options: {
-
-                    responsive: true,
-
-                    maintainAspectRatio: false
-
-                }
-
-            }
-        );
-
-}
-
-
-// GRÁFICO DE QUEIXAS
-
-function criarGraficoQueixas(
-    resumo
-) {
-
-    const canvas =
-        document.getElementById(
-            "graficoQueixas"
-        );
-
-
-    if (!canvas) return;
-
-
-    if (graficoQueixas) {
-
-        graficoQueixas.destroy();
-
-    }
-
-
-    const lista =
-        Object.entries(
-            resumo.queixas
-        )
-        .sort(
-            function (a, b) {
-
-                return b[1] - a[1];
-
-            }
-        )
-        .slice(0, 5);
-
-
-    graficoQueixas =
-        new Chart(
-            canvas,
-            {
-
-                type: "bar",
-
-                data: {
-
-                    labels:
-                        lista.map(
-                            function (item) {
-
-                                return item[0];
-
-                            }
-                        ),
-
-                    datasets: [
-                        {
-
-                            label:
-                                "Quantidade",
-
-                            data:
-                                lista.map(
-                                    function (item) {
-
-                                        return item[1];
-
-                                    }
-                                ),
-
-                            borderWidth: 1
-
-                        }
-                    ]
-
-                },
-
-                options: {
-
-                    indexAxis: "y",
-
-                    responsive: true,
-
-                    maintainAspectRatio: false
-
-                }
-
-            }
-        );
-
-}
-
-
-// GRÁFICO DE IDADE
-
-function criarGraficoIdade(
-    resumo
-) {
-
-    const canvas =
-        document.getElementById(
-            "graficoIdade"
-        );
-
-
-    if (!canvas) return;
-
-
-    if (graficoIdade) {
-
-        graficoIdade.destroy();
-
-    }
-
-
-    graficoIdade =
-        new Chart(
-            canvas,
-            {
-
-                type: "bar",
-
-                data: {
-
-                    labels: [
-                        "0-12",
-                        "13-17",
-                        "18-29",
-                        "30-59",
-                        "60+"
-                    ],
-
-                    datasets: [
-                        {
-
-                            label:
-                                "Pacientes",
-
-                            data: [
-
-                                resumo.idades["0-12"],
-
-                                resumo.idades["13-17"],
-
-                                resumo.idades["18-29"],
-
-                                resumo.idades["30-59"],
-
-                                resumo.idades["60+"]
-
-                            ],
-
-                            borderWidth: 1
-
-                        }
-                    ]
-
-                },
-
-                options: {
-
-                    responsive: true,
-
-                    maintainAspectRatio: false,
-
-                    scales: {
-
-                        y: {
-
-                            beginAtZero: true,
-
-                            ticks: {
-
-                                precision: 0
-
-                            }
-
-                        }
-
-                    }
-
-                }
-
-            }
-        );
-
-}
-
-
-// INDICADORES
-
-function atualizarIndicadores(
-    resumo,
-    historico
-) {
-
-    const idade =
-        Object.entries(
-            resumo.idades
-        )
-        .sort(
-            function (a, b) {
-
-                return b[1] - a[1];
-
-            }
-        )[0];
-
-
-    const queixa =
-        Object.entries(
-            resumo.queixas
-        )
-        .sort(
-            function (a, b) {
-
-                return b[1] - a[1];
-
-            }
-        )[0];
-
-
-    const risco =
-        Object.entries(
-            resumo.riscos
-        )
-        .sort(
-            function (a, b) {
-
-                return b[1] - a[1];
-
-            }
-        )[0];
-
-
-    const idadeElemento =
-        document.getElementById(
-            "idadePredominante"
-        );
-
-    const queixaElemento =
-        document.getElementById(
-            "queixaPrincipal"
-        );
-
-    const riscoElemento =
-        document.getElementById(
-            "riscoPrincipal"
-        );
-
-    const historicoElemento =
-        document.getElementById(
-            "totalHistorico"
-        );
-
-
-    if (idadeElemento) {
-
-        idadeElemento.textContent =
-            idade && idade[1] > 0
-                ? idade[0]
-                : "-";
-
-    }
-
-
-    if (queixaElemento) {
-
-        queixaElemento.textContent =
-            queixa
-                ? queixa[0]
-                : "-";
-
-    }
-
-
-    if (riscoElemento) {
-
-        riscoElemento.textContent =
-            risco && risco[1] > 0
-                ? risco[0]
-                : "-";
-
-    }
-
-
-    if (historicoElemento) {
-
-        const totalHistorico =
-            historico.reduce(
-                function (total, item) {
-
-                    return total +
-                        Number(item.total || 0);
-
-                },
-                0
-            );
-
-        historicoElemento.textContent =
-            totalHistorico;
+        elemento.textContent = texto;
 
     }
 
 }
 
-// PAINEL DO PACIENTE
+function atualizarIndicadores(estatisticas, resumoHoje, dias) {
 
-const painelBtnTriagem =
-    document.getElementById(
-        "btnTriagem"
+    escreverTexto("idadePredominante", maiorItem(resumoHoje.idades) || "-");
+
+    escreverTexto("queixaPrincipal", maiorItem(resumoHoje.queixas) || "-");
+
+    escreverTexto("riscoPrincipal", maiorItem(estatisticas.porCor) || "-");
+
+    // Inclui hoje, para bater com o gráfico de atendimentos por dia
+
+    escreverTexto(
+        "totalHistorico",
+        dias.reduce(function (total, item) { return total + item.total; }, 0)
     );
 
-const painelBtnConsulta =
-    document.getElementById(
-        "btnConsulta"
+    escreverTexto("totalCadastrados", estatisticas.total);
+
+    escreverTexto("totalFinalizados", estatisticas.finalizados);
+
+    escreverTexto(
+        "tempoMedioEspera",
+        estatisticas.atendidos > 0
+            ? formatarDuracao(estatisticas.tempoMedioEsperaSegundos)
+            : "-"
     );
 
-const painelBtnChamar =
-    document.getElementById(
-        "btnChamar"
+    escreverTexto(
+        "maiorTempoEspera",
+        estatisticas.atendidos > 0
+            ? formatarDuracao(estatisticas.maiorTempoEsperaSegundos)
+            : "-"
     );
 
-const painelBtnRechamar =
-    document.getElementById(
-        "btnRechamar"
-    );
+}
 
-const painelSenha =
-    document.getElementById(
-        "senhaAtual"
-    );
+// Obs.: o dashboard.html chama carregarDashboard() quando o Chart.js reserva
+// termina de carregar; ela busca os dados de novo e desenha os gráficos.
 
-const painelNome =
-    document.getElementById(
-        "nomeAtual"
-    );
 
-const painelStatus =
-    document.getElementById(
-        "textoStatus"
-    );
+// PAINEL DO PACIENTE (painel-paciente.html)
+// A TV consulta GET /api/painel a cada 2 s e anuncia quando o id da última chamada muda.
 
-const painelDestino =
-    document.getElementById(
-        "destinoAtual"
-    );
-
-const painelTv =
-    document.getElementById(
-        "painelTv"
-    );
-
-const painelBtnTelaCheia =
-    document.getElementById(
-        "btnTelaCheia"
-    );
+const painelBtnTriagem = document.getElementById("btnTriagem");
+const painelBtnConsulta = document.getElementById("btnConsulta");
+const painelBtnChamar = document.getElementById("btnChamar");
+const painelBtnRechamar = document.getElementById("btnRechamar");
+const painelSenha = document.getElementById("senhaAtual");
+const painelNome = document.getElementById("nomeAtual");
+const painelStatus = document.getElementById("textoStatus");
+const painelDestino = document.getElementById("destinoAtual");
+const painelTv = document.getElementById("painelTv");
+const painelBtnTelaCheia = document.getElementById("btnTelaCheia");
+const painelAnteriores = document.getElementById("chamadasAnteriores");
+const painelResumoFilas = document.querySelector(".controle-titulo p");
 
 if (
     painelBtnTriagem &&
@@ -2510,247 +2172,109 @@ if (
     painelBtnChamar
 ) {
 
-    let tipoChamada =
-        "triagem";
+    // Tipo de chamada escolhido (preferência local deste computador)
 
-    let pacienteChamado =
-        null;
+    let tipoChamada = "triagem";
 
-    // Tipo da última chamada, usado pelo "Rechamar"
+    try {
 
-    let tipoUltimaChamada =
-        "triagem";
+        if (localStorage.getItem("painelTipoChamada") === "consulta") {
 
-
-    // TRIAGEM
-
-    painelBtnTriagem.addEventListener(
-        "click",
-        function () {
-
-            tipoChamada =
-                "triagem";
-
-            painelBtnTriagem.classList.add(
-                "ativo"
-            );
-
-            painelBtnTriagem.classList.add(
-                "active"
-            );
-
-            painelBtnConsulta.classList.remove(
-                "ativo"
-            );
-
-            painelBtnConsulta.classList.remove(
-                "active"
-            );
-
-            limparPainel();
+            tipoChamada = "consulta";
 
         }
-    );
 
+    } catch (erro) {
 
-    // CONSULTA
+        // Sem localStorage: fica "triagem"
 
-    painelBtnConsulta.addEventListener(
-        "click",
-        function () {
+    }
 
-            tipoChamada =
-                "consulta";
+    // Chave (id + horário) da última chamada mostrada; undefined = painel ainda não carregou
+    let ultimoIdMostrado;
 
-            painelBtnConsulta.classList.add(
-                "ativo"
-            );
+    let chaveAnteriores = null;
 
-            painelBtnConsulta.classList.add(
-                "active"
-            );
+    function escolherTipo(tipo) {
 
-            painelBtnTriagem.classList.remove(
-                "ativo"
-            );
+        tipoChamada = tipo;
 
-            painelBtnTriagem.classList.remove(
-                "active"
-            );
+        painelBtnTriagem.classList.toggle("ativo", tipo === "triagem");
+        painelBtnTriagem.classList.toggle("active", tipo === "triagem");
+        painelBtnConsulta.classList.toggle("ativo", tipo === "consulta");
+        painelBtnConsulta.classList.toggle("active", tipo === "consulta");
 
-            limparPainel();
+        try {
+
+            localStorage.setItem("painelTipoChamada", tipo);
+
+        } catch (erro) {
+
+            // Sem localStorage: a escolha vale só nesta página
 
         }
-    );
+
+    }
+
+    escolherTipo(tipoChamada);
+
+    painelBtnTriagem.addEventListener("click", function () { escolherTipo("triagem"); });
+
+    painelBtnConsulta.addEventListener("click", function () { escolherTipo("consulta"); });
 
 
     // CHAMAR PRÓXIMO
 
     painelBtnChamar.addEventListener(
         "click",
-        function () {
+        async function () {
 
-            const pacientes =
-                lerPacientes();
+            const tipo = tipoChamada;
 
-            let pacientesDisponiveis =
-                [];
+            let chamado;
 
+            const concluiu = await comBotao(painelBtnChamar, async function () {
 
-            // FILA DA TRIAGEM
-            // Pula quem já foi chamado para a triagem
+                try {
 
-            if (
-                tipoChamada ===
-                "triagem"
-            ) {
-
-                const aguardandoTriagem =
-                    pacientes.filter(
-                        function (paciente) {
-
-                            return paciente.status ===
-                                "Aguardando triagem";
-
-                        }
+                    chamado = await api(
+                        tipo === "triagem"
+                            ? "/fila-triagem/chamar"
+                            : "/fila-atendimento/chamar",
+                        { metodo: "POST" }
                     );
 
-                pacientesDisponiveis =
-                    aguardandoTriagem.filter(
-                        function (paciente) {
+                    return true;
 
-                            return !paciente.chamadoTriagem;
+                } catch (erro) {
 
-                        }
-                    );
+                    alert(mensagemErro("chamar o próximo paciente", erro));
 
-                pacientesDisponiveis.sort(
-                    compararChegada
-                );
-
-                // Todos já foram chamados e ninguém foi triado:
-                // chama de novo quem foi chamado há mais tempo
-
-                if (pacientesDisponiveis.length === 0) {
-
-                    pacientesDisponiveis =
-                        aguardandoTriagem.sort(
-                            function (a, b) {
-
-                                const diferenca =
-                                    (Date.parse(a.chamadoTriagem) || 0) -
-                                    (Date.parse(b.chamadoTriagem) || 0);
-
-                                return diferenca !== 0
-                                    ? diferenca
-                                    : compararChegada(a, b);
-
-                            }
-                        );
+                    return false;
 
                 }
 
-            }
+            });
 
-
-            // FILA DE CONSULTA
-
-            else {
-
-                pacientesDisponiveis =
-                    pacientes.filter(
-                        function (paciente) {
-
-                            return paciente.status ===
-                                "Aguardando atendimento";
-
-                        }
-                    );
-
-                // Prioridade e, empatando, ordem de chegada
-
-                pacientesDisponiveis.sort(
-                    compararPrioridade
-                );
-
-            }
-
-
-            // NENHUM PACIENTE
-
-            if (
-                pacientesDisponiveis.length ===
-                0
-            ) {
-
-                alert(
-                    tipoChamada === "triagem"
-
-                        ? "Não há pacientes aguardando triagem."
-
-                        : "Não há pacientes aguardando atendimento."
-                );
+            if (!concluiu) {
 
                 return;
 
             }
 
+            if (!chamado) {
 
-            // Pega o primeiro paciente
-
-            pacienteChamado =
-                pacientesDisponiveis[0];
-
-
-            // Se for consulta, muda o status para Em atendimento.
-            // Se for triagem, marca como chamado para não repetir.
-
-            const indice =
-                pacientes.indexOf(
-                    pacienteChamado
-                );
-
-            if (indice !== -1) {
-
-                if (
-                    tipoChamada ===
-                    "consulta"
-                ) {
-
-                    pacientes[indice].status =
-                        "Em atendimento";
-
-                } else {
-
-                    pacientes[indice].chamadoTriagem =
-                        new Date().toISOString();
-
-                }
-
-                localStorage.setItem(
-                    "pacientes",
-                    JSON.stringify(
-                        pacientes
-                    )
+                alert(
+                    tipo === "triagem"
+                        ? "Não há pacientes aguardando triagem."
+                        : "Não há pacientes aguardando atendimento."
                 );
 
             }
 
+            // Mostra a chamada na hora, sem esperar o próximo ciclo
 
-            tipoUltimaChamada =
-                tipoChamada;
-
-            // Guarda a chamada para recarregar e para outras abas
-
-            salvarUltimaChamada(
-                pacienteChamado,
-                tipoUltimaChamada
-            );
-
-            mostrarPacientePainel(
-                pacienteChamado,
-                tipoUltimaChamada
-            );
+            atualizarPainel();
 
         }
     );
@@ -2762,33 +2286,41 @@ if (
 
         painelBtnRechamar.addEventListener(
             "click",
-            function () {
+            async function () {
 
-                // Sem chamada nesta página, usa a última salva
+                let repetida;
 
-                if (!pacienteChamado) {
+                const concluiu = await comBotao(painelBtnRechamar, async function () {
 
-                    restaurarUltimaChamada(true);
+                    try {
 
-                }
+                        repetida = await api("/painel/rechamar", { metodo: "POST" });
 
-                if (!pacienteChamado) {
+                        return true;
 
-                    alert(
-                        "Nenhum paciente foi chamado ainda."
-                    );
+                    } catch (erro) {
+
+                        alert(mensagemErro("rechamar o paciente", erro));
+
+                        return false;
+
+                    }
+
+                });
+
+                if (!concluiu) {
 
                     return;
 
                 }
 
-                // Usa o tipo da chamada original,
-                // mesmo que o modo tenha mudado depois
+                if (!repetida) {
 
-                mostrarPacientePainel(
-                    pacienteChamado,
-                    tipoUltimaChamada
-                );
+                    alert("Nenhum paciente foi chamado ainda.");
+
+                }
+
+                atualizarPainel();
 
             }
         );
@@ -2796,214 +2328,158 @@ if (
     }
 
 
-    // RESTAURA A ÚLTIMA CHAMADA SALVA
+    // CONSULTA O PAINEL
 
-    function restaurarUltimaChamada(falar) {
+    async function carregarPainel() {
 
-        const ultima =
-            lerUltimaChamada();
+        const painel = await api("/painel");
 
-        if (!ultima) {
+        if (painelResumoFilas) {
 
-            return false;
-
-        }
-
-        pacienteChamado =
-            ultima;
-
-        tipoUltimaChamada =
-            ultima.tipo === "consulta"
-                ? "consulta"
-                : "triagem";
-
-        if (falar) {
-
-            mostrarPacientePainel(
-                pacienteChamado,
-                tipoUltimaChamada
-            );
-
-        } else {
-
-            mostrarPacientePainel(
-                pacienteChamado,
-                tipoUltimaChamada,
-                true
-            );
+            painelResumoFilas.textContent =
+                "Na fila: " + painel.aguardandoTriagem + " para triagem e " +
+                painel.aguardandoAtendimento + " para consulta.";
 
         }
 
-        return true;
+        desenharAnteriores(painel.anteriores || []);
 
-    }
+        const ultima = painel.ultima;
 
+        // id + horário: se o servidor reiniciar, os ids recomeçam do 1
+        const id = ultima ? ultima.id + "|" + ultima.horario : null;
 
-    // Ao abrir o painel, mostra a última chamada (sem voz)
-
-    restaurarUltimaChamada(false);
-
-
-    // Chamadas feitas em outra aba aparecem na hora
-
-    window.addEventListener(
-        "storage",
-        function (evento) {
-
-            if (
-                evento.key ===
-                "ultimaChamada"
-            ) {
-
-                if (lerUltimaChamada()) {
-
-                    restaurarUltimaChamada(true);
-
-                } else {
-
-                    pacienteChamado = null;
-
-                    limparPainel();
-
-                }
-
-                return;
-
-            }
-
-            if (
-                evento.key ===
-                    "pacientes" &&
-                pacienteChamado &&
-                painelSenha &&
-                painelSenha.textContent ===
-                    pacienteChamado.codigo
-            ) {
-
-                // Atualiza nome, sala e especialidade do paciente na tela
-
-                const atual =
-                    lerPacientes().find(
-                        function (p) {
-
-                            return p.codigo ===
-                                pacienteChamado.codigo;
-
-                        }
-                    );
-
-                if (atual) {
-
-                    pacienteChamado =
-                        atual;
-
-                    mostrarPacientePainel(
-                        atual,
-                        tipoUltimaChamada,
-                        true
-                    );
-
-                }
-
-            }
-
-        }
-    );
-
-
-    // MOSTRA O PACIENTE
-
-    // silencioso = true: só atualiza a tela, sem voz e sem animação
-
-    function mostrarPacientePainel(
-        paciente,
-        tipo,
-        silencioso
-    ) {
-
-        if (!paciente) {
+        if (id === ultimoIdMostrado) {
 
             return;
 
         }
 
-        painelSenha.textContent =
-            paciente.codigo;
+        // Na primeira carga só mostra; depois, cada id novo é anunciado
 
-        painelNome.textContent =
-            paciente.nome || "";
+        const anunciar = ultimoIdMostrado !== undefined && ultima !== null;
 
+        ultimoIdMostrado = id;
 
-        if (
-            tipo ===
-            "triagem"
-        ) {
+        if (!ultima) {
 
-            painelStatus.textContent =
-                "PACIENTE CHAMADO PARA TRIAGEM";
+            limparPainel();
 
-            painelDestino.textContent =
-                "TRIAGEM";
-
-            if (!silencioso) {
-
-                falarChamada(
-                    paciente.codigo,
-                    paciente.nome,
-                    "triagem",
-                    ""
-                );
-
-            }
+            return;
 
         }
 
+        mostrarChamada(ultima, anunciar);
 
-        else {
+    }
 
-            painelStatus.textContent =
-                "PACIENTE CHAMADO PARA CONSULTA";
+    // atualizarPainel() é usado depois de chamar/rechamar
+    // (a função de atualização só existe depois que a página iniciou)
 
-            const sala =
-                paciente.sala ||
-                "Sala não informada";
+    let executarPainel = null;
 
-            const especialidade =
-                paciente.especialidade ||
-                "Consulta";
+    inicioPagina.then(
+        function () {
 
-            painelDestino.textContent =
-                sala +
-                " — " +
-                especialidade;
+            executarPainel = atualizarSempre(carregarPainel, INTERVALO_PAINEL);
 
-            if (!silencioso) {
+        }
+    );
 
-                falarChamada(
-                    paciente.codigo,
-                    paciente.nome,
-                    "consulta",
-                    sala
-                );
+    function atualizarPainel() {
 
-            }
+        if (executarPainel) {
+
+            executarPainel();
 
         }
 
+    }
 
-        if (painelTv && !silencioso) {
 
-            painelTv.classList.remove(
-                "chamada-animada"
-            );
+    // MOSTRA A CHAMADA
+
+    function mostrarChamada(chamada, anunciar) {
+
+        painelSenha.textContent = chamada.codigo;
+
+        painelNome.textContent = chamada.nome || "";
+
+        if (chamada.tipo === "triagem") {
+
+            painelStatus.textContent = "PACIENTE CHAMADO PARA TRIAGEM";
+
+            painelDestino.textContent = "TRIAGEM";
+
+        } else {
+
+            painelStatus.textContent = "PACIENTE CHAMADO PARA CONSULTA";
+
+            painelDestino.textContent = chamada.destino || "Consultório";
+
+        }
+
+        if (!anunciar) {
+
+            return;
+
+        }
+
+        falarChamada(chamada);
+
+        if (painelTv) {
+
+            painelTv.classList.remove("chamada-animada");
 
             void painelTv.offsetWidth;
 
-            painelTv.classList.add(
-                "chamada-animada"
-            );
+            painelTv.classList.add("chamada-animada");
 
         }
+
+    }
+
+    function desenharAnteriores(anteriores) {
+
+        if (!painelAnteriores) {
+
+            return;
+
+        }
+
+        const chave = JSON.stringify(anteriores);
+
+        if (chave === chaveAnteriores) {
+
+            return;
+
+        }
+
+        chaveAnteriores = chave;
+
+        if (anteriores.length === 0) {
+
+            painelAnteriores.innerHTML =
+                '<li class="painel-anteriores-vazio">Nenhuma chamada anterior</li>';
+
+            return;
+
+        }
+
+        painelAnteriores.innerHTML =
+            anteriores.map(
+                function (chamada) {
+
+                    return `
+                        <li>
+                            <strong>${escaparHTML(chamada.codigo)}</strong>
+                            <span>${escaparHTML(chamada.nome)}</span>
+                            <em>${escaparHTML(chamada.tipo === "triagem" ? "Triagem" : chamada.destino)}</em>
+                        </li>
+                    `;
+
+                }
+            ).join("");
 
     }
 
@@ -3012,58 +2488,23 @@ if (
 
     function limparPainel() {
 
-        if (painelSenha) {
+        painelSenha.textContent = "---";
 
-            painelSenha.textContent =
-                "---";
+        painelNome.textContent = "Aguardando chamada";
 
-        }
+        painelStatus.textContent = "Aguardando chamada";
 
-        if (painelNome) {
-
-            painelNome.textContent =
-                "Aguardando chamada";
-
-        }
-
-        if (
-            tipoChamada ===
-            "triagem"
-        ) {
-
-            painelStatus.textContent =
-                "Próximo paciente para triagem";
-
-            painelDestino.textContent =
-                "Aguarde sua chamada";
-
-        }
-
-        else {
-
-            painelStatus.textContent =
-                "Próximo paciente para consulta";
-
-            painelDestino.textContent =
-                "Aguarde sua chamada";
-
-        }
+        painelDestino.textContent = "Aguarde sua chamada";
 
     }
 
 
     // CHAMADA POR VOZ
+    // O navegador pode bloquear a voz até alguém clicar na página.
 
-    function falarChamada(
-        codigo,
-        nome,
-        tipo,
-        sala
-    ) {
+    function falarChamada(chamada) {
 
-        if (
-            !("speechSynthesis" in window)
-        ) {
+        if (!("speechSynthesis" in window)) {
 
             return;
 
@@ -3071,63 +2512,30 @@ if (
 
         window.speechSynthesis.cancel();
 
-        let mensagem;
-
-
-        if (tipo === "triagem") {
-
-            mensagem =
-                "Senha " +
-                codigo +
-                ". " +
-                nome +
-                ". Dirija-se à triagem.";
-
-        }
-
-        else {
-
-            mensagem =
-                "Senha " +
-                codigo +
-                ". " +
-                nome +
-                ". Dirija-se à " +
-                (
-                    sala ||
-                    "consulta"
-                ) +
-                ".";
-
-        }
+        const destino =
+            chamada.tipo === "triagem"
+                ? "Dirija-se à triagem."
+                : "Dirija-se à " + (chamada.destino || "consulta") + ".";
 
         const fala =
             new SpeechSynthesisUtterance(
-                mensagem
+                "Senha " + chamada.codigo + ". " + (chamada.nome || "") + ". " + destino
             );
 
-        fala.lang =
-            "pt-BR";
+        fala.lang = "pt-BR";
 
-        fala.rate =
-            0.9;
+        fala.rate = 0.9;
 
-        fala.pitch =
-            1;
+        fala.pitch = 1;
 
-        window.speechSynthesis.speak(
-            fala
-        );
+        window.speechSynthesis.speak(fala);
 
     }
 
 
     // TELA CHEIA
 
-    if (
-        painelBtnTelaCheia &&
-        painelTv
-    ) {
+    if (painelBtnTelaCheia && painelTv) {
 
         painelBtnTelaCheia.addEventListener(
             "click",
@@ -3139,28 +2547,19 @@ if (
 
                 try {
 
-                    if (
-                        !document.fullscreenElement
-                    ) {
+                    if (!document.fullscreenElement) {
 
                         await painelTv.requestFullscreen();
 
-                    }
-
-                    else {
+                    } else {
 
                         await document.exitFullscreen();
 
                     }
 
-                }
+                } catch (erro) {
 
-                catch (erro) {
-
-                    console.error(
-                        "Erro na tela cheia:",
-                        erro
-                    );
+                    console.warn("Tela cheia indisponível:", erro);
 
                 }
 
@@ -3169,8 +2568,7 @@ if (
 
     }
 
-
-    // Atualiza ícone da tela cheia
+    // Atualiza o ícone da tela cheia
 
     document.addEventListener(
         "fullscreenchange",
@@ -3182,146 +2580,21 @@ if (
 
             }
 
-            if (
-                document.fullscreenElement
-            ) {
+            if (document.fullscreenElement) {
 
-                painelBtnTelaCheia.innerHTML =
-                    '<i class="bi bi-fullscreen-exit"></i>';
+                painelBtnTelaCheia.innerHTML = '<i class="bi bi-fullscreen-exit"></i>';
 
-                painelBtnTelaCheia.title =
-                    "Sair da tela cheia";
+                painelBtnTelaCheia.title = "Sair da tela cheia";
 
-            }
+            } else {
 
-            else {
+                painelBtnTelaCheia.innerHTML = '<i class="bi bi-arrows-fullscreen"></i>';
 
-                painelBtnTelaCheia.innerHTML =
-                    '<i class="bi bi-arrows-fullscreen"></i>';
-
-                painelBtnTelaCheia.title =
-                    "Aumentar tela";
+                painelBtnTelaCheia.title = "Aumentar tela";
 
             }
 
         }
     );
-
-}
-
-
-// PESO DAS PRIORIDADES
-
-function pesoPrioridade(
-    prioridade
-) {
-
-    if (
-        prioridade ===
-        "Vermelho"
-    ) {
-
-        return 1;
-
-    }
-
-    if (
-        prioridade ===
-        "Laranja"
-    ) {
-
-        return 2;
-
-    }
-
-    if (
-        prioridade ===
-        "Amarelo"
-    ) {
-
-        return 3;
-
-    }
-
-    if (
-        prioridade ===
-        "Verde"
-    ) {
-
-        return 4;
-
-    }
-
-    if (
-        prioridade ===
-        "Azul"
-    ) {
-
-        return 5;
-
-    }
-
-    return 6;
-
-}
-
-
-// ORDEM DE CHEGADA
-// Desempate pelo horário de chegada e, empatando, pela ordem de cadastro.
-// Pacientes antigos sem ordemChegada ficam na ordem em que foram salvos
-// (o sort do navegador é estável).
-
-function tempoChegada(paciente) {
-
-    const tempo =
-        new Date(
-            paciente.horarioChegada
-        ).getTime();
-
-    return isNaN(tempo)
-        ? 0
-        : tempo;
-
-}
-
-function compararChegada(a, b) {
-
-    const diferenca =
-        tempoChegada(a) -
-        tempoChegada(b);
-
-    if (diferenca !== 0) {
-
-        return diferenca;
-
-    }
-
-    if (
-        typeof a.ordemChegada === "number" &&
-        typeof b.ordemChegada === "number"
-    ) {
-
-        return a.ordemChegada -
-            b.ordemChegada;
-
-    }
-
-    return 0;
-
-}
-
-function compararPrioridade(a, b) {
-
-    const diferenca =
-        pesoPrioridade(a.prioridade) -
-        pesoPrioridade(b.prioridade);
-
-    if (diferenca !== 0) {
-
-        return diferenca;
-
-    }
-
-    return compararChegada(a, b);
 
 }

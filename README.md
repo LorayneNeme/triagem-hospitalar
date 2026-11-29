@@ -60,8 +60,23 @@ Quanto menor o nível, maior a prioridade.
 | Painel do paciente | [`painel-paciente.html`](html/painel-paciente.html) | TV da sala de espera |
 | Dashboard | [`dashboard.html`](html/dashboard.html) | Equipe |
 
-**Como abrir:** abra `html/index.html` no navegador ou use o Live Server do VS Code.
-Hoje os dados ficam no `localStorage` do navegador.
+O site conversa com o backend Java pela API (`fetch` em `/api`). Pacientes, filas, chamadas do
+painel, estatísticas e histórico ficam no servidor, nas estruturas de dados do Java. Assim, todas as
+abas e computadores veem os mesmos dados: o painel da TV atualiza a cada 2 s, e a fila de triagem e o
+dashboard, a cada 4 s. O indicador no topo de cada tela mostra se o servidor está online.
+
+**Como abrir:** suba o backend, que também serve o site (precisa do JDK 17+):
+
+```bash
+cd backend
+./mvnw package -DskipTests        # Windows: mvnw.cmd package -DskipTests
+java -jar target/triagem-hospitalar.jar
+```
+
+Depois abra `http://localhost:8080/`. Em outro computador da mesma rede, use o IP da máquina no lugar
+de `localhost`. Os dados ficam só em memória: ao parar o servidor, tudo é perdido.
+
+**Versão online:** *(link do Render será colocado aqui)*.
 
 ## ☕ Backend em Java
 
@@ -118,7 +133,7 @@ Tabelas completas, os outros gráficos e o CSV: [`docs/desempenho`](docs/desempe
 triagem-hospitalar/
 ├── html/          telas do site
 ├── css/           estilos
-├── js/            lógica do site (localStorage)
+├── js/            lógica do site (chama a API com fetch)
 ├── docs/desempenho/  gráficos, tabelas e CSV do benchmark
 └── backend/
     ├── src/main/java/br/com/triagem/   filas, serviço, menu, API e benchmark

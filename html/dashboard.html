@@ -572,6 +572,66 @@
                         </div>
 
 
+                        <div class="indicador-card">
+
+                            <i class="bi bi-person-lines-fill"></i>
+
+                            <div>
+
+                                <span>Pacientes cadastrados hoje</span>
+
+                                <strong id="totalCadastrados">0</strong>
+
+                            </div>
+
+                        </div>
+
+
+                        <div class="indicador-card">
+
+                            <i class="bi bi-stopwatch"></i>
+
+                            <div>
+
+                                <span>Tempo médio de espera</span>
+
+                                <strong id="tempoMedioEspera">-</strong>
+
+                            </div>
+
+                        </div>
+
+
+                        <div class="indicador-card">
+
+                            <i class="bi bi-hourglass-bottom"></i>
+
+                            <div>
+
+                                <span>Maior tempo de espera</span>
+
+                                <strong id="maiorTempoEspera">-</strong>
+
+                            </div>
+
+                        </div>
+
+
+                        <div class="indicador-card">
+
+                            <i class="bi bi-check2-all"></i>
+
+                            <div>
+
+                                <span>Atendimentos finalizados</span>
+
+                                <strong id="totalFinalizados">0</strong>
+
+                            </div>
+
+                        </div>
+
+
                     </div>
 
                 </div>
@@ -615,6 +675,51 @@
 
                         <p>
                             Os pacientes classificados aparecerão aqui.
+                        </p>
+
+                    </div>
+
+                </div>
+
+
+                <!-- PACIENTES EM ATENDIMENTO -->
+
+                <div class="dashboard-section">
+
+                    <div class="dashboard-section-header">
+
+                        <div>
+
+                            <h2>Pacientes em atendimento</h2>
+
+                            <p>
+                                Chamados para a consulta. Finalize quando o atendimento terminar.
+                            </p>
+
+                        </div>
+
+                    </div>
+
+
+                    <div
+                        id="listaEmAtendimento"
+                        class="dashboard-patient-list">
+
+                    </div>
+
+
+                    <div
+                        id="semEmAtendimento"
+                        class="dashboard-empty">
+
+                        <i class="bi bi-check-circle"></i>
+
+                        <h3>
+                            Nenhum paciente em atendimento
+                        </h3>
+
+                        <p>
+                            Os pacientes chamados no painel aparecerão aqui.
                         </p>
 
                     </div>

@@ -243,7 +243,8 @@ Códigos de erro:
 
 ### Novo dia
 
-`POST /api/novo-dia` faz no servidor o que o `verificarNovoDia()` do site faz no `localStorage`:
+`POST /api/novo-dia` encerra o dia no servidor. O site chama sozinho (`verificarNovoDia()` no
+`script.js`) quando encontra atendidos de um dia anterior:
 
 - quem já foi atendido ("Em atendimento" ou "Atendido") sai da lista de pacientes;
 - quem aguarda triagem ou atendimento continua, no mesmo lugar da fila;
@@ -426,15 +427,18 @@ Pontos levantados na revisão do código. Todos resolvidos.
 - [x] **Fila de triagem no backend.** Cadastro sem cor numa FIFO (`ArrayDeque`), `chamarParaTriagem()`
   e `classificar()`, que define a cor e insere na `FilaAtendimento`.
 - [x] **Critério de desempate.** O grupo escolheu a **hora de chegada** (spec 4.3), via `ordemChegada`.
-  O site ainda desempata pela hora da triagem; com a API, a ordem passa a vir do backend.
+  O site mostra a ordem que vem do backend (`GET /api/fila-atendimento`), sem reordenar.
 - [x] **Dados do paciente.** Telefone, endereço, queixa, especialidade, sala, observação e horário da triagem.
 - [x] **Status.** Os três do site: "Aguardando triagem", "Aguardando atendimento", "Em atendimento",
   e mais "Atendido", quando o médico finaliza a consulta (`POST /api/pacientes/{codigo}/finalizacao`).
 - [x] **Código do paciente.** Gerado pelo backend em sequência (`P001`, `P002`...), sem repetição.
 - [x] **Painel da TV e novo dia no backend.** `GET /api/painel`, `POST /api/painel/rechamar` e `POST /api/novo-dia`.
 - [x] **Site e API no mesmo servidor.** O `ApiServidor` serve `html/`, `css/` e `js/`; `Dockerfile` e `render.yaml` na raiz.
-- [x] **Ligar os dois.** API HTTP pronta e testada (seção "API HTTP e site"). Falta só trocar o
-  `localStorage` do `script.js` pelas chamadas `fetch`. Isso fica com quem cuida do site.
+- [x] **Ligar os dois.** O `script.js` usa a API (`fetch` em `/api`) para cadastro, filas, chamadas,
+  classificação, alteração de prioridade, finalização, estatísticas, histórico e novo dia. O
+  `localStorage` guarda só uma preferência local (o tipo de chamada escolhido no painel). O painel da
+  TV consulta `GET /api/painel` a cada 2 s; a fila de triagem e o dashboard atualizam a cada 4 s; o
+  indicador `#statusServidor` usa `GET /api/saude`.
 
 ## Testes manuais (2026-11-09)
 
@@ -478,7 +482,8 @@ triagem sem chamá-lo antes. O motivo é que o site deixa iniciar a triagem de q
 
 ### Site: o que foi descoberto
 
-O site não usa a API: tudo fica no `localStorage`. Os itens abaixo estão no `js/script.js` e nos HTML.
+Na época deste teste, o site ainda não usava a API: tudo ficava no `localStorage`. Os itens abaixo estavam no `js/script.js` e nos HTML.
+Hoje o site usa a API (ver "O que a API já resolve", abaixo).
 Os bugs abaixo foram corrigidos no `js/script.js` e nos HTML, sem mudar o visual. A coluna "Confirmado" diz como cada item foi
 verificado: "navegador" = reproduzido no navegador; "código" = confirmado lendo o código.
 
@@ -507,17 +512,22 @@ IDs usados pelo JS. Com dados válidos, nenhuma página deu erro no console ao a
 
 ### O que a API já resolve
 
-Quando o site passar a usar a API, alguns bugs do site deixam de existir:
+O site agora usa a API. Com isso, alguns bugs do site deixaram de existir:
 
 - **S2:** os dados só se perdem quando o servidor é reiniciado, não na virada do dia.
-- **S3:** o código é sequencial e gerado pelo backend.
-- **S5:** classificar duas vezes devolve 409.
-- **S6:** o desempate é pela ordem de chegada.
-- **S8:** nome e idade são validados no backend.
-- **S10:** os dados saem do `localStorage`.
+- **S3:** o código é sequencial (`P001`, `P002`...) e gerado pelo backend.
+- **S5:** classificar duas vezes devolve 409, e o site mostra a mensagem.
+- **S6** e **S7:** a ordem da fila vem do backend (cor e, empatando, chegada); o site não reordena.
+- **S8:** nome e idade são validados no backend (e continuam validados no formulário).
+- **S10:** os dados saíram do `localStorage`.
+- **S13**, **S16** e **S17:** a chamada para a triagem tira o paciente da fila no servidor; o painel
+  lê a última chamada de `GET /api/painel`, inclusive o tipo, e o "Rechamar" usa `POST /api/painel/rechamar`.
 
-Outros continuam valendo, porque dependem do próprio site:
+As correções que dependem do próprio site continuam no `script.js`, já com a API:
 
-- **S1:** os listeners duplicados chamariam a API duas vezes.
-- **S4:** o XSS depende de como o site monta o HTML.
-- **S7**, **S9** e **S11** a **S16**.
+- **S1:** cada botão tem um só listener e fica desabilitado durante o pedido; clique duplo não chama a API duas vezes.
+- **S4:** todo texto do usuário passa por `escaparHTML` antes de entrar no HTML.
+- **S9**, **S11**, **S12**, **S14** e **S15** seguem corrigidos (máscara do telefone, contagem de
+  atendimentos, especialidade e sala obrigatórias, tempo de espera atualizado, Chart.js reserva).
+
+Nenhum dos itens S1–S17 está pendente.

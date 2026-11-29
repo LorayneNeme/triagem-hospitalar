@@ -2030,3 +2030,136 @@ textarea.form-control {
         height: 240px;
     }
 }
+
+
+/* --------------------------------------------------------------------------
+   11. INTEGRAÇÃO COM A API
+   Estados que só existem com o servidor: pedido em andamento, paciente em
+   triagem, aviso de offline, troca de prioridade e chamadas anteriores na TV.
+   -------------------------------------------------------------------------- */
+
+/* Botão desabilitado enquanto o pedido está em andamento */
+.btn-iniciar:disabled,
+.btn-remover:disabled {
+    opacity: 0.6;
+    cursor: progress;
+    box-shadow: none;
+}
+
+/* "Iniciar triagem" fora da ordem da fila: ação secundária */
+.btn-iniciar.secundario {
+    color: var(--acao-escura);
+    background: var(--superficie);
+    border-color: var(--linha-forte);
+}
+
+.btn-iniciar.secundario:hover {
+    color: var(--acao-escura);
+    background: var(--acao-suave);
+    border-color: var(--acao);
+    box-shadow: none;
+}
+
+/* Paciente já chamado para a triagem, ainda sem classificação */
+.patient-card.em-triagem {
+    border-color: var(--acao);
+    background: var(--acao-suave);
+}
+
+.patient-card.em-triagem .patient-code {
+    background: var(--acao);
+}
+
+/* Aviso de servidor offline ou erro ao carregar */
+.empty-state.erro i {
+    color: var(--vermelho-texto);
+    background: var(--vermelho-suave);
+}
+
+/* Troca de prioridade na lista do dashboard */
+.seletor-prioridade {
+    min-width: 128px;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+/* Chamadas anteriores no painel da TV */
+.painel-anteriores {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 12px clamp(18px, 3vw, 34px);
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    overflow: hidden;
+}
+
+.painel-anteriores-titulo {
+    flex: none;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: rgba(255, 255, 255, 0.55);
+}
+
+.painel-anteriores-lista {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    min-width: 0;
+}
+
+.painel-anteriores-lista li {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 8px;
+    max-width: 100%;
+    padding: 5px 12px;
+    border-radius: 999px;
+    font-size: 14px;
+    color: rgba(255, 255, 255, 0.82);
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.painel-anteriores-lista strong {
+    font-family: var(--fonte-display);
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    color: #ffffff;
+}
+
+.painel-anteriores-lista span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 16ch;
+}
+
+.painel-anteriores-lista em {
+    font-style: normal;
+    font-weight: 600;
+    color: var(--tv-destaque);
+}
+
+.painel-anteriores-lista .painel-anteriores-vazio {
+    color: rgba(255, 255, 255, 0.5);
+    background: none;
+    border-color: transparent;
+    padding-left: 0;
+}
+
+.painel-tv:fullscreen .painel-anteriores { padding: 1.6vh 4vw; }
+.painel-tv:fullscreen .painel-anteriores-titulo { font-size: 1.8vh; }
+.painel-tv:fullscreen .painel-anteriores-lista li { font-size: 2.2vh; }
+
+@media (max-width: 768px) {
+    .painel-anteriores {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 8px;
+    }
+}
