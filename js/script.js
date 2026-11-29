@@ -868,11 +868,12 @@ if (cardsRisco.length > 0) {
 
                             item.classList.remove("selected");
 
-                            const icone = item.querySelector(".risk-radio i");
+                            // Troca o <i> inteiro: o icones.js só converte elementos novos
+                            const radio = item.querySelector(".risk-radio");
 
-                            if (icone) {
+                            if (radio) {
 
-                                icone.className = "bi bi-circle";
+                                radio.innerHTML = '<i class="bi bi-circle"></i>';
 
                             }
 
@@ -883,11 +884,11 @@ if (cardsRisco.length > 0) {
 
                     card.classList.add("selected");
 
-                    const iconeSelecionado = card.querySelector(".risk-radio i");
+                    const radioSelecionado = card.querySelector(".risk-radio");
 
-                    if (iconeSelecionado) {
+                    if (radioSelecionado) {
 
-                        iconeSelecionado.className = "bi bi-check-circle-fill";
+                        radioSelecionado.innerHTML = '<i class="bi bi-check-circle-fill"></i>';
 
                     }
 
@@ -1019,20 +1020,6 @@ if (btnConfirmar) {
         document.getElementById("sugestaoEspecialidade").textContent = sugestao.especialidade;
         document.getElementById("sugestaoJustificativa").textContent = sugestao.justificativa;
 
-        let detalhe =
-            sugestao.palavrasEncontradas.length > 0
-                ? "Termos reconhecidos: " + sugestao.palavrasEncontradas.join(", ") + "."
-                : "Nenhum termo reconhecido.";
-
-        if (sugestao.palavrasNegadas && sugestao.palavrasNegadas.length > 0) {
-
-            detalhe += " Ignorados por negação: " + sugestao.palavrasNegadas.join(", ") + ".";
-
-        }
-
-        detalhe += " " + sugestao.consultas + (sugestao.consultas === 1 ? " consulta" : " consultas") + " ao HashMap.";
-
-        document.getElementById("sugestaoDetalhe").textContent = detalhe;
 
         document.getElementById("btnAplicarSugestao").onclick = function () {
 
