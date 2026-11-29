@@ -195,8 +195,14 @@ strong,
     border-radius: 12px;
     font-size: 22px;
     color: #ffffff;
-    background: var(--acao);
+    background: linear-gradient(145deg, #14a39b 0%, var(--acao) 55%, var(--acao-escura) 100%);
     box-shadow: 0 6px 18px rgba(11, 122, 117, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+}
+
+/* Coração da marca um pouco maior que os ícones comuns */
+.logo-icon .ic-marca {
+    font-size: 1.25em;
+    filter: drop-shadow(0 1px 1.5px rgba(4, 50, 48, 0.35));
 }
 
 .logo h5 {
@@ -1254,6 +1260,404 @@ textarea.form-control {
     height: 300px;
 }
 
+/* Gráficos em HTML (risco, queixas, faixa etária).
+   Barras finas com ponta arredondada, base reta, grade discreta e texto
+   sempre na cor da tinta; a cor fica só na barra. */
+
+.grafico-area.grafico-html {
+    height: auto;
+    min-height: 270px;
+}
+
+.grafico-alvo,
+.grafico-conteudo {
+    position: relative;
+    height: 100%;
+}
+
+.grafico-barra {
+    display: block;
+    flex: none;
+    background: var(--barra, var(--acao));
+    transition:
+        width 0.55s cubic-bezier(0.2, 0.7, 0.2, 1),
+        height 0.55s cubic-bezier(0.2, 0.7, 0.2, 1),
+        opacity 0.15s ease;
+}
+
+@keyframes barra-crescer-h {
+    from { transform: scaleX(0); }
+}
+
+@keyframes barra-crescer-v {
+    from { transform: scaleY(0); }
+}
+
+/* Barras horizontais */
+
+.barras-lista {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 2px 0 0;
+    list-style: none;
+}
+
+.barras-linha {
+    display: grid;
+    gap: 5px;
+    margin: 0 -8px;
+    padding: 6px 8px;
+    border-radius: var(--raio-p);
+    outline: none;
+    transition: background-color 0.15s ease;
+}
+
+.barras-linha:hover,
+.barras-linha:focus-visible {
+    background: var(--superficie-2);
+}
+
+.barras-linha:focus-visible {
+    box-shadow: 0 0 0 3px var(--acao-anel);
+}
+
+.barras-nome {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    font-size: 13.5px;
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--tinta-2);
+}
+
+.barras-nome span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.barras-nome span::first-letter {
+    text-transform: uppercase;
+}
+
+.barras-marca {
+    width: 8px;
+    height: 8px;
+    flex: none;
+    border-radius: 2px;
+    background: var(--risco);
+}
+
+.barras-trilho {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 14px;
+    padding-left: 0;
+    border-left: 1px solid var(--linha-forte);
+}
+
+.barra-h {
+    --fracao: 0;
+    width: calc((100% - 5ch) * var(--fracao));
+    height: 10px;
+    border-radius: 0 4px 4px 0;
+    transform-origin: left center;
+    animation: barra-crescer-h 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.barras-linha[data-cor] .grafico-barra {
+    --barra: var(--risco);
+}
+
+.barras-outras .grafico-barra {
+    --barra: var(--linha-forte);
+}
+
+.barras-valor {
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1;
+    color: var(--tinta);
+    font-variant-numeric: tabular-nums;
+}
+
+.barras-zero .barras-valor {
+    font-weight: 600;
+    color: var(--tinta-3);
+}
+
+.barras-zero .barras-nome {
+    color: var(--tinta-3);
+}
+
+/* Ao apontar uma barra, as outras recuam */
+.barras-lista:hover .barras-linha:not(:hover) .grafico-barra,
+.colunas-vagas:hover .coluna-vaga:not(:hover) .grafico-barra {
+    opacity: 0.38;
+}
+
+/* Colunas com eixo de inteiros */
+
+.colunas {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+    column-gap: 10px;
+    height: 270px;
+    padding-top: 24px;
+}
+
+.colunas-eixo {
+    position: relative;
+    min-width: 1.4ch;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--tinta-3);
+    font-variant-numeric: tabular-nums;
+}
+
+.colunas-eixo span {
+    position: absolute;
+    right: 0;
+    bottom: var(--pos);
+    line-height: 1;
+    transform: translateY(50%);
+}
+
+.colunas-plot {
+    position: relative;
+}
+
+.colunas-grade {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: var(--pos);
+    border-top: 1px solid var(--linha);
+    opacity: 0.7;
+}
+
+.colunas-base {
+    border-top-color: var(--linha-forte);
+    opacity: 1;
+}
+
+.colunas-vagas {
+    position: absolute;
+    inset: 0;
+    display: flex;
+}
+
+.coluna-vaga {
+    --fracao: 0;
+    position: relative;
+    flex: 1;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    border-radius: var(--raio-p) var(--raio-p) 0 0;
+    outline: none;
+    transition: background-color 0.15s ease;
+}
+
+.coluna-vaga:hover,
+.coluna-vaga:focus-visible {
+    background: rgba(13, 27, 42, 0.035);
+}
+
+.coluna-vaga:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--acao-anel);
+}
+
+.barra-v {
+    width: min(22px, 46%);
+    height: calc(100% * var(--fracao));
+    border-radius: 4px 4px 0 0;
+    transform-origin: center bottom;
+    animation: barra-crescer-v 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.coluna-valor {
+    position: absolute;
+    left: 50%;
+    bottom: calc(100% * var(--fracao) + 6px);
+    display: none;
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1;
+    color: var(--tinta);
+    transform: translateX(-50%);
+    transition: bottom 0.55s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+
+.coluna-destaque .coluna-valor {
+    display: block;
+}
+
+.colunas-rotulos {
+    grid-column: 2;
+    display: flex;
+    padding-top: 8px;
+}
+
+.colunas-rotulos span {
+    flex: 1;
+    min-width: 0;
+    font-size: 12px;
+    font-weight: 600;
+    text-align: center;
+    color: var(--tinta-3);
+    font-variant-numeric: tabular-nums;
+}
+
+/* Dica (tooltip): o valor em destaque, o rótulo embaixo */
+
+.grafico-dica {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: 5;
+    display: grid;
+    gap: 1px;
+    padding: 7px 11px 8px;
+    border-radius: 10px;
+    background: var(--tinta);
+    box-shadow: var(--sombra-2);
+    color: #ffffff;
+    font-size: 12px;
+    line-height: 1.35;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transform: translate(-50%, calc(-100% + 4px));
+    transition: opacity 0.12s ease, transform 0.12s ease;
+}
+
+.grafico-dica.visivel {
+    opacity: 1;
+    transform: translate(-50%, -100%);
+}
+
+.grafico-dica strong {
+    font-size: 14px;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+.grafico-dica span {
+    color: rgba(255, 255, 255, 0.72);
+}
+
+.grafico-dica span::before {
+    content: "";
+    display: inline-block;
+    width: 10px;
+    height: 2px;
+    margin-right: 6px;
+    border-radius: 2px;
+    vertical-align: middle;
+    background: var(--chave, transparent);
+}
+
+/* Estado vazio: barras fantasmas e mensagem por cima */
+
+.grafico-vazio {
+    position: relative;
+    display: grid;
+    place-items: center;
+    min-height: 270px;
+    overflow: hidden;
+    border-radius: var(--raio-m);
+}
+
+.grafico-vazio-fantasma {
+    position: absolute;
+    inset: 18px 4px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-around;
+    opacity: 0.7;
+    border-left: 1px solid var(--linha);
+    -webkit-mask-image: linear-gradient(90deg, #000 30%, transparent 95%);
+    mask-image: linear-gradient(90deg, #000 30%, transparent 95%);
+}
+
+.grafico-vazio-fantasma span {
+    display: block;
+    width: calc(var(--f) * 100%);
+    height: 10px;
+    border-radius: 0 4px 4px 0;
+    background: var(--linha);
+}
+
+.grafico-vazio-colunas .grafico-vazio-fantasma {
+    flex-direction: row;
+    align-items: flex-end;
+    border-left: 0;
+    border-bottom: 1px solid var(--linha);
+    -webkit-mask-image: linear-gradient(0deg, #000 30%, transparent 95%);
+    mask-image: linear-gradient(0deg, #000 30%, transparent 95%);
+}
+
+.grafico-vazio-colunas .grafico-vazio-fantasma span {
+    width: 22px;
+    height: calc(var(--f) * 100%);
+    border-radius: 4px 4px 0 0;
+}
+
+.grafico-vazio-mensagem {
+    position: relative;
+    max-width: 260px;
+    padding: 28px 30px;
+    text-align: center;
+    /* Halo da cor do cartão, sem borda: as barras fantasmas somem por baixo do texto */
+    background: radial-gradient(closest-side, var(--superficie) 72%, rgba(255, 255, 255, 0));
+}
+
+.grafico-vazio-mensagem i {
+    display: inline-grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    margin-bottom: 8px;
+    border-radius: 50%;
+    font-size: 18px;
+    color: var(--acao);
+    background: var(--acao-suave);
+}
+
+.grafico-vazio-mensagem strong {
+    display: block;
+    font-family: var(--fonte-display);
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--tinta);
+}
+
+.grafico-vazio-mensagem p {
+    margin: 4px 0 0;
+    font-size: 13px;
+    line-height: 1.45;
+    color: var(--tinta-3);
+}
+
+@media (max-width: 480px) {
+    .grafico-area.grafico-html {
+        min-height: 0;
+    }
+
+    .colunas,
+    .grafico-vazio {
+        height: 240px;
+        min-height: 240px;
+    }
+}
+
 .indicadores-grid {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1455,6 +1859,42 @@ textarea.form-control {
     display: flex;
     flex-wrap: wrap;
     gap: 10px;
+}
+
+/* Quem o botão Chamar vai chamar */
+
+.painel-proximo {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 180px;
+    padding: 8px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--acao-anel);
+    background: var(--acao-suave);
+}
+
+.painel-proximo span {
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--acao-escura);
+}
+
+.painel-proximo strong {
+    font-size: 15px;
+    color: var(--tinta);
+}
+
+.painel-proximo.vazio {
+    border-color: var(--linha);
+    background: var(--superficie-2);
+}
+
+.painel-proximo.vazio strong {
+    font-weight: 500;
+    color: var(--tinta-3);
 }
 
 /* A tela da TV */
@@ -2163,3 +2603,44 @@ textarea.form-control {
         gap: 8px;
     }
 }
+
+/* SUGESTÃO PELA QUEIXA (triagem) */
+.sugestao-triagem {
+    display: grid;
+    gap: 6px;
+    margin: 0 0 20px;
+    padding: 14px 16px;
+    border: 1px solid var(--acao-borda, rgba(13, 148, 136, .25));
+    border-left: 4px solid var(--acao);
+    border-radius: 12px;
+    background: var(--acao-suave, rgba(13, 148, 136, .06));
+}
+.sugestao-triagem[hidden] { display: none; }
+.sugestao-topo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sugestao-rotulo { font-weight: 700; color: var(--acao-escura, var(--acao)); }
+.sugestao-cor, .sugestao-esp {
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-size: .85rem;
+    font-weight: 700;
+    background: #fff;
+    border: 1px solid rgba(0, 0, 0, .12);
+}
+.sugestao-cor::before {
+    content: "";
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    margin-right: 6px;
+    border-radius: 50%;
+    background: currentColor;
+    vertical-align: -1px;
+}
+.sugestao-cor.cor-vermelho { color: #c62828; }
+.sugestao-cor.cor-laranja { color: #e65100; }
+.sugestao-cor.cor-amarelo { color: #a16207; }
+.sugestao-cor.cor-verde { color: #2e7d32; }
+.sugestao-cor.cor-azul { color: #1565c0; }
+.sugestao-texto { margin: 0; }
+.sugestao-detalhe, .sugestao-aviso { margin: 0; font-size: .82rem; opacity: .75; }
+.sugestao-triagem .btn { justify-self: start; }

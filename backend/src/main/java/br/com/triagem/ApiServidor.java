@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -44,6 +45,9 @@ public final class ApiServidor {
     private static final int CHAMADAS_ANTERIORES = 5;
 
     private final TriagemService triagem;
+
+    /** HashMap de palavras-chave da queixa; só leitura, montado uma vez. */
+    private final RecomendacaoTriagem recomendacao = new RecomendacaoTriagem();
 
     private ApiServidor(TriagemService triagem) {
         this.triagem = triagem;
@@ -183,7 +187,7 @@ public final class ApiServidor {
     private static void enviar(HttpExchange troca, Resposta resposta) throws IOException {
         var cabecalhos = troca.getResponseHeaders();
         cabecalhos.set("Access-Control-Allow-Origin", "*");
-        cabecalhos.set("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS");
+        cabecalhos.set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
         cabecalhos.set("Access-Control-Allow-Headers", "Content-Type");
         cabecalhos.set("Access-Control-Max-Age", "86400");
         cabecalhos.set("Cache-Control", "no-store"); // a fila muda a todo momento
@@ -223,8 +227,12 @@ public final class ApiServidor {
                 Paciente paciente = encontrar(rota.get(1));
 
                 if (rota.size() == 2) {
-                    exigir(metodo, "GET");
-                    return Resposta.ok(paraJson(paciente, posicao(paciente)));
+                    if (metodo.equals("GET")) return Resposta.ok(paraJson(paciente, posicao(paciente)));
+                    if (metodo.equals("DELETE")) {
+                        triagem.removerPaciente(paciente.getCodigo()); // 409 se já foi classificado
+                        return Resposta.ok(paraJson(paciente, null)); // fora de qualquer fila
+                    }
+                    throw metodoNaoPermitido();
                 }
 
                 if (rota.size() == 3 && rota.get(2).equals("classificacao")) {
@@ -307,6 +315,12 @@ public final class ApiServidor {
                 if (rota.size() == 1) {
                     exigir(metodo, "GET");
                     return Resposta.ok(saude());
+                }
+            }
+            case "recomendacao" -> {
+                if (rota.size() == 1) {
+                    exigir(metodo, "GET");
+                    return Resposta.ok(recomendar(lerQuery(troca)));
                 }
             }
             default -> {
@@ -439,6 +453,24 @@ public final class ApiServidor {
         return json;
     }
 
+    /** GET /api/recomendacao?queixa=...&idade=... (idade opcional). */
+    private Map<String, Object> recomendar(Map<String, String> query) {
+        String idadeTexto = query.get("idade");
+        Integer idade = idadeTexto == null || idadeTexto.isBlank() ? null : lerIdade(idadeTexto);
+
+        RecomendacaoTriagem.Resultado r = recomendacao.recomendar(query.get("queixa"), idade); // vazia → 400
+
+        Map<String, Object> json = new LinkedHashMap<>();
+        json.put("cor", r.prioridade().getDescricao());
+        json.put("nivelPrioridade", r.prioridade().getNivel());
+        json.put("especialidade", r.especialidade());
+        json.put("justificativa", r.justificativa());
+        json.put("palavrasEncontradas", r.palavrasEncontradas());
+        json.put("palavrasNegadas", r.palavrasNegadas());
+        json.put("consultas", r.consultas());
+        return json;
+    }
+
     private Map<String, Object> saude() {
         Map<String, Object> json = new LinkedHashMap<>();
         json.put("status", "ok");
@@ -467,6 +499,36 @@ public final class ApiServidor {
         }
 
         return texto.isBlank() ? new LinkedHashMap<>() : paraObjeto(texto);
+    }
+
+    /**
+     * Query string em mapa, decodificada em UTF-8 ("dor%20no%20peito" ou "dor+no+peito" → "dor no peito").
+     * Nome repetido: vale o primeiro.
+     */
+    static Map<String, String> lerQuery(String bruta) {
+        Map<String, String> query = new LinkedHashMap<>();
+        if (bruta == null || bruta.isEmpty()) return query;
+
+        for (String par : bruta.split("&")) {
+            if (par.isEmpty()) continue;
+
+            int igual = par.indexOf('=');
+            String nome = igual < 0 ? par : par.substring(0, igual);
+            String valor = igual < 0 ? "" : par.substring(igual + 1);
+
+            try {
+                query.putIfAbsent(URLDecoder.decode(nome, StandardCharsets.UTF_8),
+                        URLDecoder.decode(valor, StandardCharsets.UTF_8));
+            } catch (IllegalArgumentException e) {
+                throw new IllegalArgumentException("Query string inválida: " + par + ".");
+            }
+        }
+
+        return query;
+    }
+
+    private static Map<String, String> lerQuery(HttpExchange troca) {
+        return lerQuery(troca.getRequestURI().getRawQuery());
     }
 
     private static Map<String, Object> paraObjeto(String texto) {

@@ -213,6 +213,108 @@ class ApiNovasRotasTest {
         assertEquals(0L, saude.get("pacientes"));
     }
 
+    // ---------- Remover paciente ----------
+
+    @Test
+    void deleteRemoveQuemAguardaTriagem() throws Exception {
+        post("/api/pacientes", "{\"nome\":\"Ana\",\"idade\":30}");
+        post("/api/pacientes", "{\"nome\":\"Bia\",\"idade\":30,\"queixa\":\"Tosse\"}");
+        post("/api/pacientes", "{\"nome\":\"Caio\",\"idade\":30}");
+
+        Resposta removido = enviar("DELETE", "/api/pacientes/p2", null);
+        assertEquals(200, removido.status());
+        assertEquals("P002", removido.obj().get("codigo"));
+        assertEquals("Bia", removido.obj().get("nome"));
+        assertEquals("Tosse", removido.obj().get("queixa"));
+        assertEquals("Aguardando triagem", removido.obj().get("status"));
+        assertNull(removido.obj().get("posicao"));
+
+        // Some da fila, da busca, da lista e das estatísticas.
+        List<?> fila = (List<?>) get("/api/fila-triagem").corpo();
+        assertEquals(2, fila.size());
+        assertEquals("P003", ((Map<?, ?>) fila.get(1)).get("codigo"));
+        assertEquals(2L, ((Map<?, ?>) fila.get(1)).get("posicao"));
+        assertEquals(404, get("/api/pacientes/P002").status());
+        assertEquals(2, ((List<?>) get("/api/pacientes").corpo()).size());
+        assertEquals(2L, get("/api/estatisticas").obj().get("total"));
+        assertEquals(404, enviar("DELETE", "/api/pacientes/P002", null).status()); // de novo
+
+        // Chamado para a triagem e ainda sem cor: também sai.
+        post("/api/fila-triagem/chamar", null);
+        assertEquals(1L, get("/api/estatisticas").obj().get("emTriagem"));
+        assertEquals(200, enviar("DELETE", "/api/pacientes/1", null).status());
+        assertEquals(0L, get("/api/estatisticas").obj().get("emTriagem"));
+    }
+
+    @Test
+    void deleteDeClassificadoDa409() throws Exception {
+        cadastrarEClassificar("Ana", "Amarelo", "Sala 01");
+        cadastrarEClassificar("Bia", "Verde", "Sala 02");
+        post("/api/fila-atendimento/chamar", null);
+
+        Resposta naFila = enviar("DELETE", "/api/pacientes/P002", null);
+        assertEquals(409, naFila.status());
+        assertTrue(((String) naFila.obj().get("erro")).contains("Aguardando atendimento"));
+        assertEquals(409, enviar("DELETE", "/api/pacientes/P001", null).status()); // em atendimento
+        assertEquals(1, ((List<?>) get("/api/fila-atendimento").corpo()).size());
+
+        assertEquals(404, enviar("DELETE", "/api/pacientes/P099", null).status());
+        assertEquals(400, enviar("DELETE", "/api/pacientes/A1", null).status());
+        assertEquals(405, enviar("DELETE", "/api/pacientes", null).status());
+
+        Resposta preflight = enviar("OPTIONS", "/api/pacientes/P001", null);
+        assertTrue(preflight.bruta().headers().firstValue("Access-Control-Allow-Methods").orElse("").contains("DELETE"));
+    }
+
+    // ---------- Recomendação pela queixa ----------
+
+    @Test
+    void recomendacaoPelaQueixa() throws Exception {
+        Resposta r = get("/api/recomendacao?queixa=Dor%20no%20PEITO%20e%20tosse&idade=50");
+        assertEquals(200, r.status());
+        assertEquals("Laranja", r.obj().get("cor"));
+        assertEquals(2L, r.obj().get("nivelPrioridade"));
+        assertEquals("Cardiologia", r.obj().get("especialidade"));
+        assertEquals(List.of("dor no peito", "tosse"), r.obj().get("palavrasEncontradas"));
+        assertEquals(6L, r.obj().get("consultas")); // "dor peito tosse": 3 + 2 + 1
+        assertTrue(((String) r.obj().get("justificativa")).contains("dor no peito"));
+
+        // "+" e acento codificado em UTF-8; sem idade não ajusta.
+        Resposta convulsao = get("/api/recomendacao?queixa=convuls%C3%A3o+forte");
+        assertEquals("Vermelho", convulsao.obj().get("cor"));
+        assertEquals(List.of("convulsão"), convulsao.obj().get("palavrasEncontradas"));
+
+        Resposta bebe = get("/api/recomendacao?queixa=tosse&idade=1");
+        assertEquals("Amarelo", bebe.obj().get("cor"));
+        assertEquals("Pediatria", bebe.obj().get("especialidade"));
+
+        Resposta nada = get("/api/recomendacao?queixa=xyz");
+        assertEquals("Verde", nada.obj().get("cor"));
+        assertEquals("Clínico Geral", nada.obj().get("especialidade"));
+        assertEquals(List.of(), nada.obj().get("palavrasEncontradas"));
+    }
+
+    @Test
+    void recomendacaoSemQueixaDa400() throws Exception {
+        assertEquals(400, get("/api/recomendacao").status());
+        assertEquals(400, get("/api/recomendacao?queixa=").status());
+        assertEquals(400, get("/api/recomendacao?queixa=%20%20&idade=30").status());
+        assertEquals(400, get("/api/recomendacao?queixa=tosse&idade=abc").status());
+        assertEquals(400, get("/api/recomendacao?queixa=tosse&idade=200").status());
+        assertEquals("Informe a queixa.", get("/api/recomendacao").obj().get("erro"));
+        assertEquals(405, post("/api/recomendacao?queixa=tosse", null).status());
+    }
+
+    @Test
+    void lerQueryDecodificaUtf8() {
+        Map<String, String> q = ApiServidor.lerQuery("queixa=falta+de+ar&idade=80&queixa=outra&vazio");
+        assertEquals("falta de ar", q.get("queixa"));
+        assertEquals("80", q.get("idade"));
+        assertEquals("", q.get("vazio"));
+        assertEquals("dor no peito", ApiServidor.lerQuery("queixa=dor%20no%20peito").get("queixa"));
+        assertEquals("ç", ApiServidor.lerQuery("x=%C3%A7").get("x"));
+    }
+
     // ---------- Site estático ----------
 
     @Test

@@ -403,18 +403,20 @@
                                 <h2>Classificação de risco</h2>
 
                                 <p>
-                                    Distribuição das classificações.
+                                    Pacientes por cor, do mais grave ao menos grave.
                                 </p>
 
                             </div>
 
-                            <i class="bi bi-pie-chart"></i>
+                            <i class="bi bi-bar-chart-steps"></i>
 
                         </div>
 
-                        <div class="grafico-area">
+                        <!-- Barras por cor (HTML): comparam as 5 contagens melhor que uma rosca -->
 
-                            <canvas id="graficoRisco"></canvas>
+                        <div class="grafico-area grafico-html">
+
+                            <div id="graficoRisco" class="grafico-alvo" role="group" aria-label="Classificação de risco por cor"></div>
 
                         </div>
 
@@ -441,9 +443,9 @@
 
                         </div>
 
-                        <div class="grafico-area">
+                        <div class="grafico-area grafico-html">
 
-                            <canvas id="graficoQueixas"></canvas>
+                            <div id="graficoQueixas" class="grafico-alvo" role="group" aria-label="Queixas mais registradas"></div>
 
                         </div>
 
@@ -470,9 +472,9 @@
 
                         </div>
 
-                        <div class="grafico-area">
+                        <div class="grafico-area grafico-html">
 
-                            <canvas id="graficoIdade"></canvas>
+                            <div id="graficoIdade" class="grafico-alvo" role="group" aria-label="Pacientes por faixa etária"></div>
 
                         </div>
 
@@ -750,6 +752,8 @@
 
 
     <!-- JavaScript do projeto -->
+
+    <script src="../js/icones.js"></script>
 
     <script src="../js/script.js"></script>
 

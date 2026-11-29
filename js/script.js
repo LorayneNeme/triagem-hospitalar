@@ -978,6 +978,89 @@ if (btnConfirmar) {
 
         btnConfirmar.disabled = !podeConfirmar();
 
+        if (pacienteTriagem.status === "Aguardando triagem" && pacienteTriagem.queixa) {
+
+            carregarSugestao(pacienteTriagem.queixa, pacienteTriagem.idade);
+
+        }
+
+    }
+
+    // SUGESTÃO DE COR E ESPECIALIDADE PELA QUEIXA (GET /api/recomendacao)
+
+    async function carregarSugestao(queixa, idade) {
+
+        const bloco = document.getElementById("sugestaoTriagem");
+
+        if (!bloco) return;
+
+        let sugestao;
+
+        try {
+
+            const parametros = new URLSearchParams({ queixa: queixa });
+
+            if (idade !== undefined && idade !== null) parametros.set("idade", idade);
+
+            sugestao = await api("/recomendacao?" + parametros.toString());
+
+        } catch (erro) {
+
+            return; // sem sugestão a triagem continua normal
+
+        }
+
+        if (!sugestao) return;
+
+        const cor = document.getElementById("sugestaoCor");
+        cor.textContent = sugestao.cor;
+        cor.className = "sugestao-cor cor-" + String(sugestao.cor).toLowerCase();
+
+        document.getElementById("sugestaoEspecialidade").textContent = sugestao.especialidade;
+        document.getElementById("sugestaoJustificativa").textContent = sugestao.justificativa;
+
+        let detalhe =
+            sugestao.palavrasEncontradas.length > 0
+                ? "Termos reconhecidos: " + sugestao.palavrasEncontradas.join(", ") + "."
+                : "Nenhum termo reconhecido.";
+
+        if (sugestao.palavrasNegadas && sugestao.palavrasNegadas.length > 0) {
+
+            detalhe += " Ignorados por negação: " + sugestao.palavrasNegadas.join(", ") + ".";
+
+        }
+
+        detalhe += " " + sugestao.consultas + (sugestao.consultas === 1 ? " consulta" : " consultas") + " ao HashMap.";
+
+        document.getElementById("sugestaoDetalhe").textContent = detalhe;
+
+        document.getElementById("btnAplicarSugestao").onclick = function () {
+
+            const card = document.querySelector('.risk-card[data-priority="' + sugestao.cor + '"]');
+
+            if (card) card.click();
+
+            const select = document.getElementById("especialidade");
+
+            if (select) {
+
+                const opcao = Array.from(select.options).find(function (item) {
+                    return item.value === sugestao.especialidade || item.textContent.trim() === sugestao.especialidade;
+                });
+
+                if (opcao) {
+
+                    select.value = opcao.value;
+                    select.dispatchEvent(new Event("change", { bubbles: true }));
+
+                }
+
+            }
+
+        };
+
+        bloco.hidden = false;
+
     }
 
     carregarPacienteTriagem();
@@ -1130,6 +1213,10 @@ if (listaPacientes) {
 
                 chamarParaTriagem(botao, codigo);
 
+            } else if (botao.dataset.acao === "retirar") {
+
+                retirarDaTriagem(botao, codigo, botao.getAttribute("data-nome"));
+
             } else {
 
                 // Continuar a triagem de quem já foi chamado,
@@ -1204,6 +1291,64 @@ async function chamarParaTriagem(botao, codigoEsperado) {
 
     window.location.href =
         "triagem.html?codigo=" + encodeURIComponent(chamado.codigo);
+
+}
+
+function botaoRetirar(paciente) {
+
+    return `
+        <button
+            type="button"
+            class="btn-remover"
+            data-acao="retirar"
+            data-codigo="${escaparHTML(paciente.codigo)}"
+            data-nome="${escaparHTML(paciente.nome)}"
+            title="Retirar ${escaparHTML(paciente.codigo)} da fila de triagem"
+            aria-label="Retirar ${escaparHTML(paciente.codigo)} da fila de triagem">
+            <i class="bi bi-trash3"></i>
+        </button>
+    `;
+
+}
+
+// Retira o paciente da fila de triagem (desistiu ou foi cadastrado por engano):
+// DELETE remove da ArrayDeque e do LinkedHashMap no servidor
+
+async function retirarDaTriagem(botao, codigo, nome) {
+
+    const confirmou = confirm(
+        "Retirar " + codigo + " (" + (nome || "sem nome") + ") da fila de triagem?\n\n" +
+        "O cadastro é apagado e a senha não será chamada."
+    );
+
+    if (!confirmou) {
+
+        return;
+
+    }
+
+    await comBotao(botao, async function () {
+
+        try {
+
+            await api("/pacientes/" + encodeURIComponent(codigo), { metodo: "DELETE" });
+
+            return true;
+
+        } catch (erro) {
+
+            alert(mensagemErro("retirar o paciente", erro));
+
+            return false;
+
+        }
+
+    });
+
+    // Redesenha na hora, sem esperar o ciclo de 4 s
+    ultimaFilaTriagem = null;
+
+    carregarFilaTriagem();
 
 }
 
@@ -1351,6 +1496,7 @@ async function carregarFilaTriagem() {
                                 <i class="bi bi-clipboard2-pulse"></i>
                                 Continuar triagem
                             </button>
+                            ${botaoRetirar(paciente)}
                         </div>
 
                     </div>
@@ -1414,6 +1560,7 @@ async function carregarFilaTriagem() {
 
                         <div class="patient-actions">
                             ${botao}
+                            ${botaoRetirar(paciente)}
                         </div>
 
                     </div>
@@ -2010,6 +2157,9 @@ function atualizarGraficos() {
 
     atualizarIndicadores(estatisticas, resumoHoje, dias);
 
+    // Risco, queixas e faixa etária são HTML: desenham mesmo sem o Chart.js
+    desenharGraficosHtml(estatisticas, resumoHoje);
+
     if (typeof Chart === "undefined") {
 
         // Se o CDN reserva ainda está carregando, os gráficos são desenhados quando ele terminar.
@@ -2046,55 +2196,484 @@ function atualizarGraficos() {
         options: { responsive: true, maintainAspectRatio: false, scales: escalaInteira }
     });
 
-    desenharGrafico("graficoRisco", {
-        type: "doughnut",
-        data: {
-            labels: CORES,
-            datasets: [{
-                data: CORES.map(function (cor) { return estatisticas.porCor[cor] || 0; }),
-                backgroundColor: ["#dc3545", "#fd7e14", "#ffc107", "#198754", "#0d6efd"],
-                borderWidth: 1
-            }]
-        },
-        options: { responsive: true, maintainAspectRatio: false }
-    });
+}
 
-    const queixas =
-        Object.entries(resumoHoje.queixas)
-            .sort(function (a, b) { return b[1] - a[1]; })
-            .slice(0, 5);
+// GRÁFICOS EM HTML: risco, queixas e faixa etária.
+// Não dependem do Chart.js. Barras finas, valor na ponta e dica ao passar o
+// mouse ou focar com o teclado. Só refazem o DOM quando as categorias mudam;
+// nos outros casos só trocam os tamanhos, e a transição do CSS anima.
 
-    desenharGrafico("graficoQueixas", {
-        type: "bar",
-        data: {
-            labels: queixas.map(function (item) { return item[0]; }),
-            datasets: [{
-                label: "Quantidade",
-                data: queixas.map(function (item) { return item[1]; }),
-                borderWidth: 1
-            }]
-        },
-        options: {
-            indexAxis: "y",
-            responsive: true,
-            maintainAspectRatio: false,
-            scales: { x: { beginAtZero: true, ticks: { precision: 0 } } }
+function desenharGraficosHtml(estatisticas, resumoHoje) {
+
+    const porCor = estatisticas.porCor || {};
+
+    desenharBarras("graficoRisco", {
+        itens: CORES.map(function (cor) {
+            return { chave: cor, rotulo: cor, valor: Number(porCor[cor]) || 0, cor: cor };
+        }),
+        referencia: "dos classificados",
+        vazio: {
+            icone: "bi-bar-chart-steps",
+            titulo: "Nenhuma classificação ainda",
+            texto: "As cores aparecem aqui assim que a triagem classificar o primeiro paciente."
         }
     });
 
-    const faixas = Object.keys(resumoHoje.idades);
+    // Até 5 queixas; se houver mais, as menores viram "Outras"
+    const queixas =
+        Object.entries(resumoHoje.queixas)
+            .sort(function (a, b) { return b[1] - a[1] || a[0].localeCompare(b[0]); });
 
-    desenharGrafico("graficoIdade", {
-        type: "bar",
-        data: {
-            labels: faixas,
-            datasets: [{
-                label: "Pacientes",
-                data: faixas.map(function (faixa) { return resumoHoje.idades[faixa]; }),
-                borderWidth: 1
-            }]
-        },
-        options: { responsive: true, maintainAspectRatio: false, scales: escalaInteira }
+    const principais = queixas.length > 5 ? queixas.slice(0, 4) : queixas;
+
+    const itensQueixas = principais.map(function (item) {
+        return { chave: "q:" + item[0], rotulo: item[0], valor: item[1] };
+    });
+
+    if (queixas.length > 5) {
+
+        itensQueixas.push({
+            chave: "outras",
+            rotulo: "Outras (" + (queixas.length - 4) + ")",
+            valor: queixas.slice(4).reduce(function (total, item) { return total + item[1]; }, 0),
+            outras: true
+        });
+
+    }
+
+    desenharBarras("graficoQueixas", {
+        itens: itensQueixas,
+        referencia: "dos pacientes de hoje",
+        vazio: {
+            icone: "bi-chat-left-text",
+            titulo: "Nenhuma queixa registrada",
+            texto: "As queixas mais comuns do dia aparecem aqui depois dos primeiros cadastros."
+        }
+    });
+
+    desenharColunas("graficoIdade", {
+        itens: Object.keys(resumoHoje.idades).map(function (faixa) {
+            return { chave: faixa, rotulo: faixa, valor: resumoHoje.idades[faixa] };
+        }),
+        sufixo: " anos",
+        vazio: {
+            icone: "bi-people",
+            titulo: "Sem pacientes hoje",
+            texto: "A distribuição por idade aparece quando houver pacientes cadastrados."
+        }
+    });
+
+}
+
+function textoPacientes(quantidade) {
+
+    return quantidade + (quantidade === 1 ? " paciente" : " pacientes");
+
+}
+
+function textoPercentual(parte, total) {
+
+    return total > 0 ? Math.round((parte / total) * 100) + "%" : "0%";
+
+}
+
+// Cria um elemento com classe e, opcionalmente, texto (sempre via textContent)
+
+function criarElemento(tag, classe, texto) {
+
+    const elemento = document.createElement(tag);
+
+    if (classe) {
+
+        elemento.className = classe;
+
+    }
+
+    if (texto !== undefined) {
+
+        elemento.textContent = texto;
+
+    }
+
+    return elemento;
+
+}
+
+// Prepara o alvo do gráfico: uma área de conteúdo e uma dica (tooltip) única
+
+function prepararAlvoGrafico(alvo) {
+
+    if (alvo.conteudo) {
+
+        return alvo.conteudo;
+
+    }
+
+    const conteudo = criarElemento("div", "grafico-conteudo");
+
+    const dica = criarElemento("div", "grafico-dica");
+
+    dica.setAttribute("aria-hidden", "true");
+
+    dica.append(criarElemento("strong"), criarElemento("span"));
+
+    alvo.append(conteudo, dica);
+
+    function mostrar(marca) {
+
+        const barra = marca.querySelector(".grafico-barra");
+
+        dica.firstChild.textContent = marca.dataset.dicaValor;
+
+        dica.lastChild.textContent = marca.dataset.dicaRotulo;
+
+        dica.style.setProperty("--chave", barra ? getComputedStyle(barra).backgroundColor : "transparent");
+
+        // Acima da ponta da barra (horizontal) ou do topo da coluna, sem sair do cartão
+
+        const caixaAlvo = alvo.getBoundingClientRect();
+
+        const caixaMarca = (barra && barra.offsetWidth > 0 ? barra : marca).getBoundingClientRect();
+
+        const horizontal = marca.classList.contains("barras-linha");
+
+        const largura = dica.offsetWidth;
+
+        let x = horizontal
+            ? caixaMarca.right - caixaAlvo.left
+            : caixaMarca.left + caixaMarca.width / 2 - caixaAlvo.left;
+
+        x = Math.min(Math.max(x, largura / 2), caixaAlvo.width - largura / 2);
+
+        dica.style.left = x + "px";
+
+        dica.style.top = (caixaMarca.top - caixaAlvo.top - 8) + "px";
+
+        dica.classList.add("visivel");
+
+    }
+
+    function esconder() {
+
+        dica.classList.remove("visivel");
+
+    }
+
+    alvo.addEventListener("pointerover", function (evento) {
+
+        const marca = evento.target.closest("[data-dica-valor]");
+
+        if (marca && alvo.contains(marca)) {
+
+            mostrar(marca);
+
+        }
+
+    });
+
+    alvo.addEventListener("pointerleave", esconder);
+
+    alvo.addEventListener("focusin", function (evento) {
+
+        if (evento.target.dataset && evento.target.dataset.dicaValor) {
+
+            mostrar(evento.target);
+
+        }
+
+    });
+
+    alvo.addEventListener("focusout", esconder);
+
+    // Quando o conteúdo é refeito, a marca apontada some: a dica some junto
+    alvo.esconderDica = esconder;
+
+    alvo.conteudo = conteudo;
+
+    return conteudo;
+
+}
+
+// Estado vazio: barras fantasmas ao fundo e uma mensagem curta por cima
+
+function desenharVazio(alvo, conteudo, vazio, tipo) {
+
+    if (alvo.dataset.assinatura === "vazio") {
+
+        return;
+
+    }
+
+    alvo.dataset.assinatura = "vazio";
+
+    const caixa = criarElemento("div", "grafico-vazio grafico-vazio-" + tipo);
+
+    const fantasma = criarElemento("div", "grafico-vazio-fantasma");
+
+    fantasma.setAttribute("aria-hidden", "true");
+
+    [0.82, 0.58, 0.7, 0.4, 0.26].forEach(function (fracao) {
+
+        const barra = criarElemento("span");
+
+        barra.style.setProperty("--f", fracao);
+
+        fantasma.appendChild(barra);
+
+    });
+
+    const mensagem = criarElemento("div", "grafico-vazio-mensagem");
+
+    const icone = criarElemento("i", "bi " + vazio.icone);
+
+    icone.setAttribute("aria-hidden", "true");
+
+    mensagem.append(icone, criarElemento("strong", "", vazio.titulo), criarElemento("p", "", vazio.texto));
+
+    caixa.append(fantasma, mensagem);
+
+    alvo.esconderDica();
+
+    conteudo.replaceChildren(caixa);
+
+}
+
+// Barras horizontais: nome em cima, barra fina embaixo com o valor na ponta
+
+function desenharBarras(id, opcoes) {
+
+    const alvo = document.getElementById(id);
+
+    if (!alvo) {
+
+        return;
+
+    }
+
+    const conteudo = prepararAlvoGrafico(alvo);
+
+    const itens = opcoes.itens;
+
+    const total = itens.reduce(function (soma, item) { return soma + item.valor; }, 0);
+
+    const maximo = Math.max.apply(null, itens.map(function (item) { return item.valor; }).concat(0));
+
+    if (maximo === 0) {
+
+        desenharVazio(alvo, conteudo, opcoes.vazio, "barras");
+
+        return;
+
+    }
+
+    const assinatura = "barras|" + itens.map(function (item) { return item.chave; }).join("|");
+
+    if (alvo.dataset.assinatura !== assinatura) {
+
+        alvo.dataset.assinatura = assinatura;
+
+        const lista = criarElemento("ol", "barras-lista");
+
+        itens.forEach(function (item) {
+
+            const linha = criarElemento("li", "barras-linha" + (item.outras ? " barras-outras" : ""));
+
+            linha.tabIndex = 0;
+
+            if (item.cor) {
+
+                linha.dataset.cor = item.cor;
+
+            }
+
+            const nome = criarElemento("span", "barras-nome");
+
+            if (item.cor) {
+
+                nome.appendChild(criarElemento("i", "barras-marca"));
+
+            }
+
+            nome.appendChild(criarElemento("span", "", item.rotulo));
+
+            nome.lastChild.title = item.rotulo;
+
+            const trilho = criarElemento("span", "barras-trilho");
+
+            trilho.append(criarElemento("span", "grafico-barra barra-h"), criarElemento("span", "barras-valor"));
+
+            linha.append(nome, trilho);
+
+            lista.appendChild(linha);
+
+        });
+
+        alvo.esconderDica();
+
+        conteudo.replaceChildren(lista);
+
+    }
+
+    const linhas = conteudo.querySelectorAll(".barras-linha");
+
+    itens.forEach(function (item, indice) {
+
+        const linha = linhas[indice];
+
+        const percentual = textoPercentual(item.valor, total);
+
+        linha.querySelector(".grafico-barra").style.setProperty("--fracao", item.valor / maximo);
+
+        linha.querySelector(".barras-valor").textContent = item.valor;
+
+        linha.classList.toggle("barras-zero", item.valor === 0);
+
+        linha.dataset.dicaValor = textoPacientes(item.valor);
+
+        linha.dataset.dicaRotulo = item.rotulo + " · " + percentual + " " + opcoes.referencia;
+
+        linha.setAttribute("aria-label", item.rotulo + ": " + textoPacientes(item.valor) + ", " + percentual);
+
+    });
+
+}
+
+// Passo inteiro "redondo" para o eixo, com no máximo 4 divisões
+
+function passoEixo(maximo) {
+
+    const candidatos = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000];
+
+    for (let i = 0; i < candidatos.length; i++) {
+
+        if (Math.ceil(maximo / candidatos[i]) <= 4) {
+
+            return candidatos[i];
+
+        }
+
+    }
+
+    return Math.ceil(maximo / 4);
+
+}
+
+// Colunas verticais com eixo de inteiros, grade discreta e só o maior valor rotulado
+
+function desenharColunas(id, opcoes) {
+
+    const alvo = document.getElementById(id);
+
+    if (!alvo) {
+
+        return;
+
+    }
+
+    const conteudo = prepararAlvoGrafico(alvo);
+
+    const itens = opcoes.itens;
+
+    const total = itens.reduce(function (soma, item) { return soma + item.valor; }, 0);
+
+    const maximo = Math.max.apply(null, itens.map(function (item) { return item.valor; }).concat(0));
+
+    if (maximo === 0) {
+
+        desenharVazio(alvo, conteudo, opcoes.vazio, "colunas");
+
+        return;
+
+    }
+
+    const passo = passoEixo(maximo);
+
+    const topo = Math.ceil(maximo / passo) * passo;
+
+    const assinatura = "colunas|" + topo + "|" + itens.map(function (item) { return item.chave; }).join("|");
+
+    if (alvo.dataset.assinatura !== assinatura) {
+
+        alvo.dataset.assinatura = assinatura;
+
+        const grafico = criarElemento("div", "colunas");
+
+        const eixo = criarElemento("div", "colunas-eixo");
+
+        eixo.setAttribute("aria-hidden", "true");
+
+        const plot = criarElemento("div", "colunas-plot");
+
+        for (let valor = 0; valor <= topo; valor += passo) {
+
+            const posicao = (valor / topo) * 100 + "%";
+
+            const marca = criarElemento("span", "", String(valor));
+
+            marca.style.setProperty("--pos", posicao);
+
+            eixo.appendChild(marca);
+
+            const linha = criarElemento("span", "colunas-grade" + (valor === 0 ? " colunas-base" : ""));
+
+            linha.style.setProperty("--pos", posicao);
+
+            plot.appendChild(linha);
+
+        }
+
+        const vagas = criarElemento("div", "colunas-vagas");
+
+        const rotulos = criarElemento("div", "colunas-rotulos");
+
+        rotulos.setAttribute("aria-hidden", "true");
+
+        itens.forEach(function (item) {
+
+            const vaga = criarElemento("div", "coluna-vaga");
+
+            vaga.tabIndex = 0;
+
+            vaga.append(criarElemento("span", "grafico-barra barra-v"), criarElemento("span", "coluna-valor"));
+
+            vagas.appendChild(vaga);
+
+            rotulos.appendChild(criarElemento("span", "", item.rotulo));
+
+        });
+
+        plot.appendChild(vagas);
+
+        grafico.append(eixo, plot, rotulos);
+
+        alvo.esconderDica();
+
+        conteudo.replaceChildren(grafico);
+
+    }
+
+    const vagas = conteudo.querySelectorAll(".coluna-vaga");
+
+    itens.forEach(function (item, indice) {
+
+        const vaga = vagas[indice];
+
+        const percentual = textoPercentual(item.valor, total);
+
+        vaga.style.setProperty("--fracao", item.valor / topo);
+
+        vaga.querySelector(".coluna-valor").textContent = item.valor;
+
+        // Rótulo direto só no maior valor; os outros ficam no eixo e na dica
+
+        vaga.classList.toggle("coluna-destaque", item.valor === maximo);
+
+        vaga.dataset.dicaValor = textoPacientes(item.valor);
+
+        vaga.dataset.dicaRotulo = item.rotulo + opcoes.sufixo + " · " + percentual + " do dia";
+
+        vaga.setAttribute("aria-label", item.rotulo + opcoes.sufixo + ": " + textoPacientes(item.valor) + ", " + percentual);
+
     });
 
 }
@@ -2165,6 +2744,9 @@ const painelTv = document.getElementById("painelTv");
 const painelBtnTelaCheia = document.getElementById("btnTelaCheia");
 const painelAnteriores = document.getElementById("chamadasAnteriores");
 const painelResumoFilas = document.querySelector(".controle-titulo p");
+const painelProximo = document.getElementById("proximoChamada");
+const painelProximoTexto = document.getElementById("proximoChamadaTexto");
+const painelTextoChamar = document.getElementById("textoBtnChamar");
 
 if (
     painelBtnTriagem &&
@@ -2218,9 +2800,11 @@ if (
 
     escolherTipo(tipoChamada);
 
-    painelBtnTriagem.addEventListener("click", function () { escolherTipo("triagem"); });
+    // Trocar o tipo já mostra o próximo da outra fila, sem esperar o ciclo de 2 s
 
-    painelBtnConsulta.addEventListener("click", function () { escolherTipo("consulta"); });
+    painelBtnTriagem.addEventListener("click", function () { escolherTipo("triagem"); atualizarPainel(); });
+
+    painelBtnConsulta.addEventListener("click", function () { escolherTipo("consulta"); atualizarPainel(); });
 
 
     // CHAMAR PRÓXIMO
@@ -2330,9 +2914,92 @@ if (
 
     // CONSULTA O PAINEL
 
+    // Mostra quem o botão Chamar vai chamar: o primeiro da fila de triagem (ArrayDeque,
+    // ordem de chegada) ou o topo da fila de atendimento (heap, peek sem remover)
+
+    async function carregarProximo() {
+
+        if (!painelProximoTexto) {
+
+            return;
+
+        }
+
+        const tipo = tipoChamada;
+
+        let proximo = null;
+
+        if (tipo === "triagem") {
+
+            const fila = await api("/fila-triagem");
+
+            proximo = fila && fila.length ? fila[0] : null;
+
+        } else {
+
+            proximo = await api("/fila-atendimento/proximo");
+
+        }
+
+        // O tipo mudou enquanto a resposta chegava: a próxima consulta corrige
+        if (tipo !== tipoChamada) {
+
+            return;
+
+        }
+
+        if (proximo) {
+
+            painelProximoTexto.textContent =
+                proximo.codigo + " · " + proximo.nome +
+                (tipo === "consulta" && proximo.prioridade ? " (" + proximo.prioridade + ")" : "");
+
+            if (painelTextoChamar) {
+
+                painelTextoChamar.textContent = "Chamar " + proximo.codigo;
+
+            }
+
+            painelBtnChamar.title =
+                "Chama " + proximo.codigo + " (" + proximo.nome + ") e mostra na TV";
+
+        } else {
+
+            painelProximoTexto.textContent =
+                tipo === "triagem"
+                    ? "Ninguém aguardando triagem"
+                    : "Ninguém aguardando consulta";
+
+            if (painelTextoChamar) {
+
+                painelTextoChamar.textContent = "Chamar próximo";
+
+            }
+
+            painelBtnChamar.title = "";
+
+        }
+
+        painelProximo.classList.toggle("vazio", !proximo);
+
+    }
+
     async function carregarPainel() {
 
-        const painel = await api("/painel");
+        const respostas = await Promise.all([api("/painel"), carregarProximo()]);
+
+        const painel = respostas[0];
+
+        if (painelBtnRechamar) {
+
+            // Rechamar só faz sentido depois que alguém foi chamado
+            painelBtnRechamar.disabled = !painel.ultima;
+
+            painelBtnRechamar.title = painel.ultima
+                ? "Chama de novo " + painel.ultima.codigo + " (" + painel.ultima.nome + ")"
+                : "Ninguém foi chamado ainda";
+
+        }
 
         if (painelResumoFilas) {
 

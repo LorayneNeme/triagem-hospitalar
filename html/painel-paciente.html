@@ -130,6 +130,12 @@
 
                 </div>
 
+                <!-- Quem o botão Chamar vai chamar (primeiro da fila escolhida) -->
+                <div class="painel-proximo" id="proximoChamada" aria-live="polite">
+                    <span>Próximo da fila</span>
+                    <strong id="proximoChamadaTexto">Carregando...</strong>
+                </div>
+
                 <div class="painel-acoes">
 
                     <button
@@ -137,7 +143,7 @@
                         class="btn btn-primary"
                         id="btnChamar">
                         <i class="bi bi-megaphone-fill"></i>
-                        Chamar próximo
+                        <span id="textoBtnChamar">Chamar próximo</span>
                     </button>
 
                     <button
@@ -251,6 +257,7 @@
 
 
     <!-- JavaScript principal -->
+    <script src="../js/icones.js"></script>
     <script src="../js/script.js"></script>
 
 </body>

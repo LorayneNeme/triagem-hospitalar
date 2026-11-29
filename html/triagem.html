@@ -119,6 +119,21 @@
                     </div>
 
 
+                    <!-- SUGESTÃO PELA QUEIXA (HashMap no backend) -->
+                    <div class="sugestao-triagem" id="sugestaoTriagem" hidden aria-live="polite">
+                        <div class="sugestao-topo">
+                            <span class="sugestao-rotulo"><i class="bi bi-lightbulb"></i> Sugestão pela queixa</span>
+                            <span class="sugestao-cor" id="sugestaoCor"></span>
+                            <span class="sugestao-esp" id="sugestaoEspecialidade"></span>
+                        </div>
+                        <p class="sugestao-texto" id="sugestaoJustificativa"></p>
+                        <p class="sugestao-detalhe" id="sugestaoDetalhe"></p>
+                        <button type="button" class="btn btn-outline-primary btn-sm" id="btnAplicarSugestao">
+                            <i class="bi bi-check2-circle"></i> Aplicar sugestão
+                        </button>
+                        <small class="sugestao-aviso">É só uma sugestão: a decisão é da enfermagem.</small>
+                    </div>
+
                     <!-- NÍVEIS DE RISCO -->
                     <span class="rotulo-grupo" id="rotuloRisco">Nível de prioridade</span>
 
@@ -301,6 +316,7 @@
     </script>
 
     <!-- JavaScript do projeto -->
+    <script src="../js/icones.js"></script>
     <script src="../js/script.js"></script>
 
 </body>

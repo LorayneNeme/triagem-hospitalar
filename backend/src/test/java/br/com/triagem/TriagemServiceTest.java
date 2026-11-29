@@ -66,6 +66,38 @@ class TriagemServiceTest {
     }
 
     @Test
+    void removerTiraDaFilaDeTriagemEDoHashMap() {
+        TriagemService s = new TriagemService();
+        Paciente a = s.cadastrarPaciente("A", 30);
+        Paciente b = s.cadastrarPaciente("B", 30);
+        Paciente c = s.cadastrarPaciente("C", 30);
+
+        assertSame(b, s.removerPaciente(b.getCodigo())); // do meio da ArrayDeque
+        assertEquals(List.of(a, c), s.listarFilaTriagem());
+        assertNull(s.buscarPaciente(b.getCodigo()));
+        assertEquals(List.of(a, c), s.listarTodos());
+        assertEquals(2, s.gerarEstatisticas().total());
+
+        // Já chamado para a triagem, ainda sem cor: também pode sair.
+        assertSame(a, s.chamarParaTriagem());
+        assertEquals(1, s.quantidadeEmTriagem());
+        assertEquals("P001", s.ultimaChamada().codigo());
+        s.removerPaciente(a.getCodigo());
+        assertEquals(0, s.quantidadeEmTriagem());
+        // A chamada dele sai do painel: o Rechamar não anuncia quem foi removido.
+        assertNull(s.ultimaChamada());
+        assertNull(s.rechamar());
+        assertEquals(List.of(c), s.listarTodos());
+
+        // Classificado não sai; inexistente dá erro. O código não é reaproveitado.
+        s.classificar(c.getCodigo(), 3);
+        assertThrows(IllegalStateException.class, () -> s.removerPaciente(c.getCodigo()));
+        assertEquals(1, s.quantidadeAguardando());
+        assertThrows(IllegalArgumentException.class, () -> s.removerPaciente(b.getCodigo()));
+        assertEquals("P004", s.cadastrarPaciente("D", 30).getCodigoFormatado());
+    }
+
+    @Test
     void classificarMoveParaAFilaDeAtendimento() {
         RelogioFalso relogio = new RelogioFalso(INICIO);
         TriagemService s = new TriagemService(relogio);

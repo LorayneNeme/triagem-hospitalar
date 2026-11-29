@@ -40,6 +40,7 @@ computador for ajustado para trás, a ordem da fila não muda.
   - `FilaListaOrdenada` — `ArrayList` mantida em ordem **decrescente** (base de comparação).
 - `LinkedHashMap<Integer, Paciente>`: localiza qualquer paciente, em qualquer etapa, pelo código.
 - `PacienteComparator`: compara a prioridade e depois a ordem de chegada.
+- `HashMap<String, Regra>`: palavras-chave da queixa para sugerir cor e especialidade (`RecomendacaoTriagem`).
 
 O código do paciente é gerado no cadastro: `P001`, `P002`... A busca aceita `P025`, `p25` ou `25`.
 
@@ -138,6 +139,7 @@ java -cp out br.com.triagem.ApiServidor
 | POST | `/api/pacientes` | `nome`, `idade`, `telefone`, `endereco`, `queixa` | 201 + paciente (`Location: /api/pacientes/P001`) |
 | GET | `/api/pacientes` | — | todos os pacientes do dia, em ordem de cadastro |
 | GET | `/api/pacientes/{codigo}` | — | paciente |
+| DELETE | `/api/pacientes/{codigo}` | — | paciente removido (só quem está "Aguardando triagem", na fila ou já chamado); 409 se já foi classificado |
 | GET | `/api/fila-triagem` | — | fila de triagem, em ordem de chegada |
 | POST | `/api/fila-triagem/chamar` | — | primeiro da triagem (sai da fila e vai para o painel), ou 204 se vazia |
 | POST | `/api/pacientes/{codigo}/classificacao` | `prioridade`, `especialidade`, `sala`, `observacao` | paciente, já na fila de atendimento |
@@ -152,6 +154,7 @@ java -cp out br.com.triagem.ApiServidor
 | POST | `/api/novo-dia` | opcional: `{"data": "2026-11-28"}` | resumo do dia encerrado |
 | GET | `/api/historico` | — | resumos dos dias encerrados, em ordem de data |
 | GET | `/api/saude` | — | `{"status": "ok", ...}`: usada pelo *health check* da hospedagem |
+| GET | `/api/recomendacao?queixa=...&idade=...` | — | cor e especialidade sugeridas pela queixa (ver "Recomendação pela queixa"); `idade` é opcional |
 
 - `{codigo}` aceita `P001`, `p1` ou `1`.
 - `idade` aceita número ou texto (`30` ou `"30"`), como vem de um `<input>`.
@@ -162,10 +165,52 @@ Códigos de erro:
 
 | Código | Quando |
 |---|---|
-| 400 | JSON inválido, campo obrigatório faltando, idade fora de 0–130, código, prioridade ou data inválidos |
+| 400 | JSON inválido, campo obrigatório faltando, idade fora de 0–130, código, prioridade ou data inválidos, recomendação sem `queixa` |
 | 404 | paciente ou rota inexistente |
 | 405 | método errado para a rota (ex.: `DELETE /api/pacientes`) |
-| 409 | classificar duas vezes, alterar a prioridade de quem não está na fila de atendimento, finalizar quem não está "Em atendimento" |
+| 409 | classificar duas vezes, alterar a prioridade de quem não está na fila de atendimento, finalizar quem não está "Em atendimento", remover quem já foi classificado |
+
+### Remover paciente
+
+`DELETE /api/pacientes/P003` retira quem ainda está "Aguardando triagem" (desistiu, cadastro
+errado...), esteja na fila de triagem ou já chamado para a triagem e sem cor. O paciente sai da
+`ArrayDeque` e do `LinkedHashMap`: some de `GET /api/pacientes`, da busca e das estatísticas.
+Tirar da `ArrayDeque` com `remove(Object)` é O(n) (percorre a fila até achá-lo); tirar do
+`LinkedHashMap` é O(1). O painel da TV não muda e o código não é reaproveitado.
+
+### Recomendação pela queixa
+
+`RecomendacaoTriagem` sugere cor e especialidade a partir da queixa. **É só uma sugestão: quem
+decide a classificação é a enfermagem.**
+
+- Estrutura: `HashMap<String, Regra>` com cerca de 60 palavras-chave (inspiradas no protocolo de
+  Manchester). A chave é normalizada (minúscula e sem acento, com `java.text.Normalizer`); a `Regra`
+  guarda a cor, a especialidade (os mesmos textos do select do `triagem.html`) e um motivo curto.
+  Termos de 2 ou 3 palavras ("falta de ar", "dor no peito") ficam no mesmo `HashMap`.
+- Algoritmo: normaliza a queixa e quebra em k palavras. Para cada posição, consulta a palavra, o
+  bigrama e o trigrama que começam nela: até 3k consultas O(1) em média, ou seja, **O(k)**. Fica a
+  regra de maior prioridade (menor nível); no empate, a primeira encontrada. Comparar a queixa com
+  uma lista de m regras custaria O(k · m).
+- Idade: menos de 2 anos ou 75 ou mais sobe um nível quando a cor é Amarelo, Verde ou Azul. Até 12
+  anos, "Clínico Geral" vira "Pediatria".
+- Sem nenhuma palavra-chave: Verde, "Clínico Geral", e a justificativa pede a avaliação da enfermagem.
+- A busca é por palavra exata: plural ou outra forma do verbo ("vômitos") e negação ("sem febre")
+  não são tratados.
+
+`GET /api/recomendacao?queixa=dor%20no%20peito%20e%20tosse&idade=80`:
+
+```json
+{
+  "cor": "Laranja",
+  "nivelPrioridade": 2,
+  "especialidade": "Cardiologia",
+  "justificativa": "Palavra-chave \"dor no peito\": dor torácica, possível causa cardíaca. Sugestão Laranja, Cardiologia.",
+  "palavrasEncontradas": ["dor no peito", "tosse"],
+  "consultas": 12
+}
+```
+
+`consultas` é quantas buscas foram feitas no `HashMap`. Sem `queixa` (ou só com espaços): 400.
 
 ### Paciente em JSON
 

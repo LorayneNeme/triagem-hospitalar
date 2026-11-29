@@ -135,6 +135,37 @@ public class TriagemService {
         return -1;
     }
 
+    /**
+     * Retira um paciente que ainda não foi classificado (desistiu, cadastro errado...).
+     * Vale para quem está na fila de triagem e para quem já foi chamado para a triagem e ainda não tem cor.
+     * Sai da fila de triagem e do LinkedHashMap: some da lista, da busca e das estatísticas.
+     * As chamadas dele também saem do painel da TV, para o Rechamar não anunciar quem já foi embora.
+     *
+     * @throws IllegalArgumentException código inexistente
+     * @throws IllegalStateException    paciente já classificado (fila de atendimento, em atendimento ou atendido)
+     */
+    public Paciente removerPaciente(int codigo) {
+        Paciente paciente = pacientesPorCodigo.get(codigo);
+
+        if (paciente == null) {
+            throw new IllegalArgumentException("Paciente " + Paciente.formatarCodigo(codigo) + " não encontrado.");
+        }
+
+        if (paciente.getStatus() != StatusPaciente.AGUARDANDO_TRIAGEM) {
+            throw new IllegalStateException("Só dá para remover quem ainda aguarda a triagem ("
+                    + paciente.getCodigoFormatado() + " já foi classificado e está \""
+                    + paciente.getStatus().getDescricao() + "\").");
+        }
+
+        // O(n): remove(Object) percorre a ArrayDeque do início até achar o paciente e depois
+        // fecha o buraco. Não faz nada se ele já tinha sido chamado (já saiu da fila).
+        filaTriagem.remove(paciente);
+        pacientesPorCodigo.remove(codigo); // O(1) em média
+        // O(c), c <= MAX_CHAMADAS: tira as chamadas dele do histórico do painel.
+        chamadas.removeIf(chamada -> chamada.codigo().equals(paciente.getCodigoFormatado()));
+        return paciente;
+    }
+
     public Paciente classificar(int codigo, int nivelPrioridade) {
         return classificar(codigo, nivelPrioridade, "", "", "");
     }
