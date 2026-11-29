@@ -93,7 +93,7 @@ class ApiNovasRotasTest {
     }
 
     private void cadastrarEClassificar(String nome, String cor, String sala) throws Exception {
-        Resposta r = post("/api/pacientes", "{\"nome\":\"" + nome + "\",\"idade\":30}");
+        Resposta r = post("/api/pacientes", "{\"nome\":\"" + nome + "\",\"idade\":30,\"queixa\":\"Febre\"}");
         post("/api/pacientes/" + r.obj().get("codigo") + "/classificacao",
                 "{\"prioridade\":\"" + cor + "\",\"especialidade\":\"Clínico Geral\",\"sala\":\"" + sala + "\"}");
     }
@@ -141,8 +141,8 @@ class ApiNovasRotasTest {
         assertEquals(List.of(), vazio.get("anteriores"));
         assertEquals(204, post("/api/painel/rechamar", null).status());
 
-        post("/api/pacientes", "{\"nome\":\"Ana\",\"idade\":30}");
-        post("/api/pacientes", "{\"nome\":\"Bia\",\"idade\":30}");
+        post("/api/pacientes", "{\"nome\":\"Ana\",\"idade\":30,\"queixa\":\"Febre\"}");
+        post("/api/pacientes", "{\"nome\":\"Bia\",\"idade\":30,\"queixa\":\"Febre\"}");
         post("/api/fila-triagem/chamar", null);
 
         Map<String, Object> ultima = (Map<String, Object>) get("/api/painel").obj().get("ultima");
@@ -154,7 +154,7 @@ class ApiNovasRotasTest {
         assertEquals("2026-11-28T09:00:00", ultima.get("horario"));
         assertEquals(false, ultima.get("rechamada"));
 
-        post("/api/pacientes/P001/classificacao", "{\"prioridade\":\"Laranja\",\"sala\":\"Sala 04\"}");
+        post("/api/pacientes/P001/classificacao", "{\"prioridade\":\"Laranja\",\"especialidade\":\"Clínico Geral\",\"sala\":\"Sala 04\"}");
         relogio.avancar(Duration.ofMinutes(7));
         post("/api/fila-atendimento/chamar", null);
 
@@ -163,7 +163,8 @@ class ApiNovasRotasTest {
         assertEquals("consulta", consulta.get("tipo"));
         assertEquals("Sala 04", consulta.get("sala"));
         assertEquals("Laranja", consulta.get("prioridade"));
-        assertEquals(1, ((List<?>) painel.get("anteriores")).size());
+        // A chamada da triagem é do mesmo paciente que está na tela: não se repete nas anteriores.
+        assertEquals(0, ((List<?>) painel.get("anteriores")).size());
         assertEquals(1L, painel.get("aguardandoTriagem"));
 
         Resposta rechamada = post("/api/painel/rechamar", null);
@@ -217,9 +218,9 @@ class ApiNovasRotasTest {
 
     @Test
     void deleteRemoveQuemAguardaTriagem() throws Exception {
-        post("/api/pacientes", "{\"nome\":\"Ana\",\"idade\":30}");
+        post("/api/pacientes", "{\"nome\":\"Ana\",\"idade\":30,\"queixa\":\"Febre\"}");
         post("/api/pacientes", "{\"nome\":\"Bia\",\"idade\":30,\"queixa\":\"Tosse\"}");
-        post("/api/pacientes", "{\"nome\":\"Caio\",\"idade\":30}");
+        post("/api/pacientes", "{\"nome\":\"Caio\",\"idade\":30,\"queixa\":\"Febre\"}");
 
         Resposta removido = enviar("DELETE", "/api/pacientes/p2", null);
         assertEquals(200, removido.status());
@@ -247,15 +248,16 @@ class ApiNovasRotasTest {
     }
 
     @Test
-    void deleteDeClassificadoDa409() throws Exception {
+    void deleteDeQuemJaFoiChamadoPeloMedicoDa409() throws Exception {
         cadastrarEClassificar("Ana", "Amarelo", "Sala 01");
         cadastrarEClassificar("Bia", "Verde", "Sala 02");
         post("/api/fila-atendimento/chamar", null);
 
-        Resposta naFila = enviar("DELETE", "/api/pacientes/P002", null);
-        assertEquals(409, naFila.status());
-        assertTrue(((String) naFila.obj().get("erro")).contains("Aguardando atendimento"));
-        assertEquals(409, enviar("DELETE", "/api/pacientes/P001", null).status()); // em atendimento
+        Resposta emAtendimento = enviar("DELETE", "/api/pacientes/P001", null);
+        assertEquals(409, emAtendimento.status());
+        assertTrue(((String) emAtendimento.obj().get("erro")).contains("Em atendimento"));
+        post("/api/pacientes/P001/finalizacao", null);
+        assertEquals(409, enviar("DELETE", "/api/pacientes/P001", null).status()); // atendido
         assertEquals(1, ((List<?>) get("/api/fila-atendimento").corpo()).size());
 
         assertEquals(404, enviar("DELETE", "/api/pacientes/P099", null).status());
@@ -264,6 +266,113 @@ class ApiNovasRotasTest {
 
         Resposta preflight = enviar("OPTIONS", "/api/pacientes/P001", null);
         assertTrue(preflight.bruta().headers().firstValue("Access-Control-Allow-Methods").orElse("").contains("DELETE"));
+    }
+
+    @Test
+    void deleteRemoveQuemAguardaAtendimento() throws Exception {
+        cadastrarEClassificar("Ana", "Amarelo", "Sala 01");
+        cadastrarEClassificar("Bia", "Verde", "Sala 02");
+        post("/api/fila-atendimento/chamar", null); // Ana
+
+        Resposta removido = enviar("DELETE", "/api/pacientes/P002", null);
+        assertEquals(200, removido.status());
+        assertEquals("Aguardando atendimento", removido.obj().get("status"));
+        assertEquals(0, ((List<?>) get("/api/fila-atendimento").corpo()).size());
+        assertEquals(1L, get("/api/estatisticas").obj().get("total"));
+        assertEquals(204, post("/api/fila-atendimento/chamar", null).status());
+    }
+
+    // ---------- Status e estatísticas ----------
+
+    private static long somaDosGrupos(Map<String, Object> e) {
+        return (Long) e.get("aguardandoTriagem") + (Long) e.get("emTriagem") + (Long) e.get("aguardandoAtendimento")
+                + (Long) e.get("emAtendimento") + (Long) e.get("finalizados");
+    }
+
+    @Test
+    void chamarParaTriagemMudaStatusEContaUmaVez() throws Exception {
+        post("/api/pacientes", "{\"nome\":\"Ana\",\"idade\":30,\"queixa\":\"Febre\"}");
+        post("/api/pacientes", "{\"nome\":\"Bia\",\"idade\":30,\"queixa\":\"Febre\"}");
+        post("/api/pacientes", "{\"nome\":\"Caio\",\"idade\":30,\"queixa\":\"Febre\"}");
+        post("/api/fila-triagem/chamar", null);
+
+        assertEquals("Em triagem", get("/api/pacientes/P001").obj().get("status"));
+        Map<String, Object> e = get("/api/estatisticas").obj();
+        assertEquals(2L, e.get("aguardandoTriagem"));
+        assertEquals(1L, e.get("emTriagem"));
+        assertEquals(3L, somaDosGrupos(e));
+        assertEquals(2L, get("/api/painel").obj().get("aguardandoTriagem"));
+
+        post("/api/pacientes/P001/classificacao", "{\"prioridade\":\"Verde\",\"especialidade\":\"Clínico Geral\",\"sala\":\"Sala 01\"}");
+        post("/api/fila-atendimento/chamar", null);
+        post("/api/pacientes/P001/finalizacao", null);
+        e = get("/api/estatisticas").obj();
+        assertEquals(0L, e.get("emTriagem"));
+        assertEquals(1L, e.get("finalizados"));
+        assertEquals(3L, somaDosGrupos(e));
+
+        // Novo dia: quem estava em triagem volta para "Aguardando triagem".
+        post("/api/fila-triagem/chamar", null);
+        post("/api/novo-dia", null);
+        assertEquals("Aguardando triagem", get("/api/pacientes/P002").obj().get("status"));
+    }
+
+    // ---------- Validação de campos ----------
+
+    @Test
+    void classificacaoExigeEspecialidadeESala() throws Exception {
+        post("/api/pacientes", "{\"nome\":\"Ana\",\"idade\":30,\"queixa\":\"Febre\"}");
+
+        Resposta semEspecialidade = post("/api/pacientes/P001/classificacao", "{\"prioridade\":3,\"sala\":\"Sala 01\"}");
+        assertEquals(400, semEspecialidade.status());
+        assertEquals("Informe a especialidade.", semEspecialidade.obj().get("erro"));
+
+        Resposta semSala = post("/api/pacientes/P001/classificacao", "{\"prioridade\":3,\"especialidade\":\"Pediatria\",\"sala\":\"  \"}");
+        assertEquals(400, semSala.status());
+        assertEquals("Informe a sala.", semSala.obj().get("erro"));
+        assertEquals("Aguardando triagem", get("/api/pacientes/P001").obj().get("status"));
+    }
+
+    @Test
+    void cadastroExigeQueixaELimitaTamanho() throws Exception {
+        Resposta semQueixa = post("/api/pacientes", "{\"nome\":\"Ana\",\"idade\":30}");
+        assertEquals(400, semQueixa.status());
+        assertEquals("Informe a queixa.", semQueixa.obj().get("erro"));
+        assertEquals(400, post("/api/pacientes", "{\"nome\":\"Ana\",\"idade\":30,\"queixa\":\" \"}").status());
+
+        Resposta nome = post("/api/pacientes", corpo("A".repeat(ApiServidor.MAX_NOME + 1), "Febre"));
+        assertEquals(400, nome.status());
+        assertEquals("O campo nome deve ter no máximo 100 caracteres.", nome.obj().get("erro"));
+        assertEquals(400, post("/api/pacientes", corpo("Ana", "x".repeat(ApiServidor.MAX_QUEIXA + 1))).status());
+        assertEquals(0L, get("/api/estatisticas").obj().get("total"));
+
+        assertEquals(201, post("/api/pacientes",
+                corpo("A".repeat(ApiServidor.MAX_NOME), "x".repeat(ApiServidor.MAX_QUEIXA))).status());
+
+        Resposta obs = post("/api/pacientes/P001/classificacao", "{\"prioridade\":3,\"especialidade\":\"Pediatria\",\"sala\":\"Sala 01\",\"observacao\":\"" + "o".repeat(ApiServidor.MAX_OBSERVACAO + 1) + "\"}");
+        assertEquals(400, obs.status());
+        assertEquals("Aguardando triagem", get("/api/pacientes/P001").obj().get("status"));
+    }
+
+    private static String corpo(String nome, String queixa) {
+        return "{\"nome\":\"" + nome + "\",\"idade\":30,\"queixa\":\"" + queixa + "\"}";
+    }
+
+    // ---------- Painel ----------
+
+    @Test
+    void rechamarNaoRepeteOPacienteNasAnteriores() throws Exception {
+        cadastrarEClassificar("Ana", "Amarelo", "Sala 01");
+        cadastrarEClassificar("Bia", "Verde", "Sala 02");
+        post("/api/fila-atendimento/chamar", null); // Ana
+        post("/api/fila-atendimento/chamar", null); // Bia
+        post("/api/painel/rechamar", null);         // Bia de novo
+
+        Map<String, Object> painel = get("/api/painel").obj();
+        assertEquals("P002", ((Map<?, ?>) painel.get("ultima")).get("codigo"));
+        List<?> anteriores = (List<?>) painel.get("anteriores");
+        assertEquals(1, anteriores.size());
+        assertEquals("P001", ((Map<?, ?>) anteriores.get(0)).get("codigo"));
     }
 
     // ---------- Recomendação pela queixa ----------

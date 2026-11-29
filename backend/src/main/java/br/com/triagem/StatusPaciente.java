@@ -6,6 +6,8 @@ package br.com.triagem;
  */
 public enum StatusPaciente {
     AGUARDANDO_TRIAGEM("Aguardando triagem"),
+    /** Chamado para a triagem e ainda sem cor. */
+    EM_TRIAGEM("Em triagem"),
     AGUARDANDO_ATENDIMENTO("Aguardando atendimento"),
     EM_ATENDIMENTO("Em atendimento"),
     ATENDIDO("Atendido");

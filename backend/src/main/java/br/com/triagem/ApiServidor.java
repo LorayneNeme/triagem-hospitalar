@@ -16,11 +16,13 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -40,6 +42,15 @@ import java.util.concurrent.Executors;
 public final class ApiServidor {
 
     private static final DateTimeFormatter HORARIO = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
+
+    /** Tamanho máximo dos campos de texto (o site usa os mesmos valores em maxlength). */
+    static final int MAX_NOME = 100;
+    static final int MAX_TELEFONE = 15;
+    static final int MAX_ENDERECO = 200;
+    static final int MAX_QUEIXA = 500;
+    static final int MAX_ESPECIALIDADE = 60;
+    static final int MAX_SALA = 30;
+    static final int MAX_OBSERVACAO = 500;
 
     /** Quantas chamadas anteriores o painel devolve, além da última. */
     private static final int CHAMADAS_ANTERIORES = 5;
@@ -354,12 +365,13 @@ public final class ApiServidor {
     }
 
     private Resposta cadastrar(Map<String, Object> corpo) {
-        Paciente paciente = triagem.cadastrarPaciente(
-                texto(corpo, "nome", null),
-                lerIdade(corpo.get("idade")),
-                texto(corpo, "telefone", ""),
-                texto(corpo, "endereco", ""),
-                texto(corpo, "queixa", ""));
+        String nome = limitar(texto(corpo, "nome", null), "nome", MAX_NOME);
+        String telefone = limitar(texto(corpo, "telefone", ""), "telefone", MAX_TELEFONE);
+        String endereco = limitar(texto(corpo, "endereco", ""), "endereço", MAX_ENDERECO);
+        String queixa = exigirTexto(corpo, "queixa", "Informe a queixa.");
+        limitar(queixa, "queixa", MAX_QUEIXA);
+
+        Paciente paciente = triagem.cadastrarPaciente(nome, lerIdade(corpo.get("idade")), telefone, endereco, queixa);
 
         return new Resposta(201, paraJson(paciente, posicao(paciente)),
                 "/api/pacientes/" + paciente.getCodigoFormatado());
@@ -367,10 +379,11 @@ public final class ApiServidor {
 
     private Resposta classificar(Paciente paciente, Map<String, Object> corpo) {
         Prioridade prioridade = lerPrioridade(corpo.get("prioridade"));
-        triagem.classificar(paciente.getCodigo(), prioridade.getNivel(),
-                texto(corpo, "especialidade", ""),
-                texto(corpo, "sala", ""),
-                texto(corpo, "observacao", ""));
+        String especialidade = limitar(exigirTexto(corpo, "especialidade", "Informe a especialidade."),
+                "especialidade", MAX_ESPECIALIDADE);
+        String sala = limitar(exigirTexto(corpo, "sala", "Informe a sala."), "sala", MAX_SALA);
+        String observacao = limitar(texto(corpo, "observacao", ""), "observação", MAX_OBSERVACAO);
+        triagem.classificar(paciente.getCodigo(), prioridade.getNivel(), especialidade, sala, observacao);
 
         return Resposta.ok(paraJson(paciente, posicao(paciente)));
     }
@@ -414,9 +427,13 @@ public final class ApiServidor {
     private Map<String, Object> painel() {
         List<Chamada> chamadas = triagem.listarChamadas(); // da mais recente para a mais antiga
 
+        // Cada paciente aparece uma vez só, na chamada mais recente: quem está na última chamada
+        // (ou acabou de ser rechamado) não se repete em "Chamadas anteriores".
         List<Map<String, Object>> anteriores = new ArrayList<>();
-        for (int i = 1; i < chamadas.size() && anteriores.size() < CHAMADAS_ANTERIORES; i++) {
-            anteriores.add(paraJson(chamadas.get(i)));
+        Set<String> vistos = new HashSet<>();
+        for (int i = 0; i < chamadas.size() && anteriores.size() < CHAMADAS_ANTERIORES; i++) {
+            Chamada chamada = chamadas.get(i);
+            if (vistos.add(chamada.codigo()) && i > 0) anteriores.add(paraJson(chamada));
         }
 
         Map<String, Object> json = new LinkedHashMap<>();
@@ -547,6 +564,21 @@ public final class ApiServidor {
         return valor == null ? padrao : String.valueOf(valor);
     }
 
+    /** Campo de texto obrigatório: ausente ou só com espaços → 400 com a mensagem dada. */
+    private static String exigirTexto(Map<String, Object> corpo, String campo, String mensagem) {
+        String valor = texto(corpo, campo, "");
+        if (valor.isBlank()) throw new IllegalArgumentException(mensagem);
+        return valor.trim();
+    }
+
+    /** 400 se o texto passar do tamanho máximo; null passa (o TriagemService valida). */
+    private static String limitar(String valor, String campo, int maximo) {
+        if (valor != null && valor.trim().length() > maximo) {
+            throw new IllegalArgumentException("O campo " + campo + " deve ter no máximo " + maximo + " caracteres.");
+        }
+        return valor;
+    }
+
     /** Aceita 30 ou "30" (o value de um input do site é sempre texto). */
     private static int lerIdade(Object valor) {
         if (valor == null) {
@@ -574,7 +606,7 @@ public final class ApiServidor {
         int posicao = switch (paciente.getStatus()) {
             case AGUARDANDO_TRIAGEM -> triagem.posicaoNaFilaTriagem(paciente.getCodigo());
             case AGUARDANDO_ATENDIMENTO -> triagem.posicaoNaFila(paciente.getCodigo());
-            case EM_ATENDIMENTO, ATENDIDO -> -1;
+            case EM_TRIAGEM, EM_ATENDIMENTO, ATENDIDO -> -1;
         };
 
         return posicao > 0 ? posicao : null;

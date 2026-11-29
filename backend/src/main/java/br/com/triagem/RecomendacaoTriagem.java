@@ -401,50 +401,49 @@ public final class RecomendacaoTriagem {
         }
         negadas.removeAll(encontradas);
 
+        // Justificativa: motivo da palavra-chave, depois a cor e a especialidade finais (uma vez só),
+        // depois os ajustes (intensidade, idade) e as negações.
         Prioridade prioridade;
         String especialidade;
-        StringBuilder justificativa = new StringBuilder();
+        String motivo;
+        List<String> ajustes = new ArrayList<>();
 
         if (melhor == null) {
             prioridade = Prioridade.VERDE;
             especialidade = CLINICO_GERAL;
-            justificativa.append("Nenhuma palavra-chave reconhecida na queixa. Sugestão padrão Verde, ")
-                    .append(CLINICO_GERAL).append(": a enfermagem deve avaliar o paciente.");
+            motivo = "Nenhuma palavra-chave reconhecida na queixa: a enfermagem deve avaliar o paciente.";
         } else {
             prioridade = melhor.prioridade();
             especialidade = melhor.especialidade();
-            justificativa.append("Palavra-chave \"").append(melhor.termo()).append("\": ").append(melhor.motivo())
-                    .append(". Sugestão ").append(prioridade.getDescricao()).append(", ").append(especialidade).append('.');
+            motivo = "Palavra-chave \"" + melhor.termo() + "\": " + melhor.motivo() + ".";
 
             // "dor forte", "muito vômito": sobe um nível, mas a intensidade sozinha não chega ao Vermelho.
             if (analise.frasesIntensas().contains(fraseDaMelhor) && prioridade.getNivel() >= Prioridade.AMARELO.getNivel()) {
-                Prioridade anterior = prioridade;
                 prioridade = Prioridade.porNivel(prioridade.getNivel() - 1);
-                justificativa.append(" Prioridade elevada de ").append(anterior.getDescricao()).append(" para ")
-                        .append(prioridade.getDescricao()).append(" pela intensidade relatada.");
+                ajustes.add("Cor elevada em um nível pela intensidade relatada.");
             }
-        }
-
-        if (!negadas.isEmpty()) {
-            justificativa.append(" Ignorado por negação: ").append(String.join(", ", negadas)).append('.');
         }
 
         if (idade != null) {
             // Bebês e idosos sobem um nível (Amarelo, Verde ou Azul). Laranja e Vermelho ficam como estão.
             boolean faixaDeRisco = idade < 2 || idade >= 75;
             if (faixaDeRisco && prioridade.getNivel() >= Prioridade.AMARELO.getNivel()) {
-                Prioridade anterior = prioridade;
                 prioridade = Prioridade.porNivel(prioridade.getNivel() - 1);
-                justificativa.append(" Prioridade elevada de ").append(anterior.getDescricao()).append(" para ")
-                        .append(prioridade.getDescricao()).append(" pela idade (")
-                        .append(idade < 2 ? "menos de 2 anos" : "75 anos ou mais").append(").");
+                ajustes.add("Cor elevada em um nível pela idade (" + (idade < 2 ? "menos de 2 anos" : "75 anos ou mais") + ").");
             }
 
             if (idade <= IDADE_PEDIATRIA && especialidade.equals(CLINICO_GERAL)) {
                 especialidade = PEDIATRIA;
-                justificativa.append(" Paciente com até ").append(IDADE_PEDIATRIA)
-                        .append(" anos: encaminhar para a ").append(PEDIATRIA).append('.');
+                ajustes.add(PEDIATRIA + " porque o paciente tem até " + IDADE_PEDIATRIA + " anos.");
             }
+        }
+
+        StringBuilder justificativa = new StringBuilder(motivo)
+                .append(" Recomendação: ").append(prioridade.getDescricao()).append(", ").append(especialidade).append('.');
+        for (String ajuste : ajustes) justificativa.append(' ').append(ajuste);
+
+        if (!negadas.isEmpty()) {
+            justificativa.append(" Ignorado por negação: ").append(String.join(", ", negadas)).append('.');
         }
 
         return new Resultado(prioridade, especialidade, justificativa.toString(), new ArrayList<>(encontradas),

@@ -487,6 +487,22 @@ strong,
 .section-title p {
     color: var(--tinta-3);
     font-size: 14.5px;
+    overflow-wrap: anywhere;
+}
+
+/* O que falta para confirmar a classificação (triagem.html) */
+.aviso-confirmar {
+    margin: 18px 0 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--vermelho-texto);
+}
+
+/* Prioridade + Retirar na fila de atendimento (dashboard) */
+.dashboard-patient-acoes {
+    display: flex;
+    align-items: center;
+    gap: 8px;
 }
 
 .rotulo-grupo {
@@ -1532,10 +1548,18 @@ textarea.form-control {
     font-size: 12px;
     line-height: 1.35;
     white-space: nowrap;
+    max-width: min(320px, 90vw);
     pointer-events: none;
     opacity: 0;
     transform: translate(-50%, calc(-100% + 4px));
     transition: opacity 0.12s ease, transform 0.12s ease;
+}
+
+/* Queixa muito longa no balão: quebra a linha em vez de vazar */
+.grafico-dica strong,
+.grafico-dica span {
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 .grafico-dica.visivel {
@@ -2566,6 +2590,7 @@ textarea.form-control {
 }
 
 .painel-anteriores-lista strong {
+    overflow-wrap: anywhere;
     font-family: var(--fonte-display);
     font-weight: 800;
     letter-spacing: 0.04em;

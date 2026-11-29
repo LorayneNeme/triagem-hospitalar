@@ -7,7 +7,7 @@ import java.util.Map;
  * Retrato das filas num instante.
  *
  * @param total                 todos os pacientes cadastrados na recepção
- * @param aguardandoTriagem     cadastrados e ainda sem cor
+ * @param aguardandoTriagem     na fila de triagem, ainda não chamados
  * @param aguardandoAtendimento classificados, na fila de atendimento
  * @param atendidos             já chamados pelo médico
  * @param porCor                pacientes classificados de cada cor (aguardando + atendidos), com as 5 cores sempre presentes

@@ -50,10 +50,56 @@ class ErroApi extends Error {
 
 }
 
+// GET /api/pacientes reaproveitado por um instante: o início da página e o primeiro
+// carregamento da tela pedem a mesma lista quase ao mesmo tempo.
+const VALIDADE_LISTA_PACIENTES = 1000;
+
+let listaPacientesCache = null;
+
 // Faz o pedido e devolve o JSON da resposta.
 // 204 (fila vazia) devolve null. Erros viram ErroApi com a mensagem do servidor.
 
-async function api(caminho, opcoes) {
+function api(caminho, opcoes) {
+
+    const metodo = (opcoes && opcoes.metodo) || "GET";
+
+    if (metodo !== "GET") {
+
+        // Qualquer alteração invalida a lista guardada
+        listaPacientesCache = null;
+
+        return pedirApi(caminho, opcoes);
+
+    }
+
+    if (caminho !== "/pacientes") {
+
+        return pedirApi(caminho, opcoes);
+
+    }
+
+    if (listaPacientesCache && Date.now() - listaPacientesCache.inicio < VALIDADE_LISTA_PACIENTES) {
+
+        return listaPacientesCache.promessa;
+
+    }
+
+    const item = { inicio: Date.now(), promessa: pedirApi(caminho, opcoes) };
+
+    listaPacientesCache = item;
+
+    // Erro não fica guardado
+    item.promessa.catch(function () {
+
+        if (listaPacientesCache === item) listaPacientesCache = null;
+
+    });
+
+    return item.promessa;
+
+}
+
+async function pedirApi(caminho, opcoes) {
 
     const config = {
         method: (opcoes && opcoes.metodo) || "GET",
@@ -154,7 +200,7 @@ function mensagemErro(acao, erro) {
 
     if (erro.status === 404) {
 
-        return "Não encontrado: " + erro.message;
+        return erro.message;
 
     }
 
@@ -842,13 +888,82 @@ let prioridadeSelecionada = null;
 // Paciente em triagem, lido da API
 let pacienteTriagem = null;
 
+// Quem ainda não tem cor: na fila de triagem ou já chamado ("Em triagem")
+function aguardaClassificacao(paciente) {
+
+    return Boolean(
+        paciente &&
+        (paciente.status === "Aguardando triagem" || paciente.status === "Em triagem")
+    );
+
+}
+
+function valorCampo(id) {
+
+    const campo = document.getElementById(id);
+
+    return campo ? campo.value : "";
+
+}
+
+// O que ainda falta para confirmar (vazio quando está tudo preenchido)
+function faltaParaConfirmar() {
+
+    const falta = [];
+
+    if (!prioridadeSelecionada) falta.push("a classificação de risco");
+    if (!valorCampo("especialidade")) falta.push("a especialidade");
+    if (!valorCampo("sala")) falta.push("a sala");
+
+    return falta;
+
+}
+
 function podeConfirmar() {
 
     return Boolean(
-        prioridadeSelecionada &&
-        pacienteTriagem &&
-        pacienteTriagem.status === "Aguardando triagem"
+        aguardaClassificacao(pacienteTriagem) &&
+        faltaParaConfirmar().length === 0
     );
+
+}
+
+// Habilita o botão e explica o que falta
+function atualizarBotaoConfirmar() {
+
+    if (!btnConfirmar) return;
+
+    btnConfirmar.disabled = !podeConfirmar();
+
+    const aviso = document.getElementById("avisoConfirmar");
+
+    if (!aviso) return;
+
+    const falta = faltaParaConfirmar();
+
+    if (!aguardaClassificacao(pacienteTriagem) || falta.length === 0) {
+
+        aviso.textContent = "";
+
+        aviso.hidden = true;
+
+        return;
+
+    }
+
+    const lista = falta.length === 1
+        ? falta[0]
+        : falta.slice(0, -1).join(", ") + " e " + falta[falta.length - 1];
+
+    aviso.textContent = "Para confirmar, selecione " + lista + ".";
+
+    aviso.hidden = false;
+
+}
+
+function textoIdade(idade) {
+
+    return idade + (Number(idade) === 1 ? " ano" : " anos");
 
 }
 
@@ -868,6 +983,8 @@ if (cardsRisco.length > 0) {
 
                             item.classList.remove("selected");
 
+                            item.setAttribute("aria-pressed", "false");
+
                             // Troca o <i> inteiro: o icones.js só converte elementos novos
                             const radio = item.querySelector(".risk-radio");
 
@@ -884,6 +1001,8 @@ if (cardsRisco.length > 0) {
 
                     card.classList.add("selected");
 
+                    card.setAttribute("aria-pressed", "true");
+
                     const radioSelecionado = card.querySelector(".risk-radio");
 
                     if (radioSelecionado) {
@@ -894,11 +1013,7 @@ if (cardsRisco.length > 0) {
 
                     prioridadeSelecionada = card.dataset.priority;
 
-                    if (btnConfirmar) {
-
-                        btnConfirmar.disabled = !podeConfirmar();
-
-                    }
+                    atualizarBotaoConfirmar();
 
                 }
             );
@@ -958,7 +1073,7 @@ if (btnConfirmar) {
         let texto =
             "Paciente " + pacienteTriagem.codigo +
             " · " + pacienteTriagem.nome +
-            " · " + pacienteTriagem.idade + " anos";
+            " · " + textoIdade(pacienteTriagem.idade);
 
         if (pacienteTriagem.queixa) {
 
@@ -966,10 +1081,10 @@ if (btnConfirmar) {
 
         }
 
-        if (pacienteTriagem.status !== "Aguardando triagem") {
+        if (!aguardaClassificacao(pacienteTriagem)) {
 
             texto +=
-                " — já classificado (" +
+                ". Já classificado (" +
                 (pacienteTriagem.prioridade || "sem cor") +
                 ", " + pacienteTriagem.status.toLowerCase() + ").";
 
@@ -977,9 +1092,9 @@ if (btnConfirmar) {
 
         mostrarPacienteTriagem(texto);
 
-        btnConfirmar.disabled = !podeConfirmar();
+        atualizarBotaoConfirmar();
 
-        if (pacienteTriagem.status === "Aguardando triagem" && pacienteTriagem.queixa) {
+        if (aguardaClassificacao(pacienteTriagem) && pacienteTriagem.queixa) {
 
             carregarSugestao(pacienteTriagem.queixa, pacienteTriagem.idade);
 
@@ -1049,6 +1164,14 @@ if (btnConfirmar) {
         bloco.hidden = false;
 
     }
+
+    ["especialidade", "sala"].forEach(function (id) {
+
+        const campo = document.getElementById(id);
+
+        if (campo) campo.addEventListener("change", atualizarBotaoConfirmar);
+
+    });
 
     carregarPacienteTriagem();
 
@@ -1132,7 +1255,7 @@ if (btnConfirmar) {
 
             if (!classificado) {
 
-                btnConfirmar.disabled = !podeConfirmar();
+                atualizarBotaoConfirmar();
 
                 return;
 
@@ -1303,18 +1426,49 @@ function botaoRetirar(paciente) {
 
 async function retirarDaTriagem(botao, codigo, nome) {
 
+    await retirarPaciente(botao, codigo, nome, "triagem");
+
+    // Redesenha na hora, sem esperar o ciclo de 4 s
+    ultimaFilaTriagem = null;
+
+    carregarFilaTriagem();
+
+}
+
+// Retira da fila de atendimento (dashboard): quem já foi classificado e ainda não foi chamado.
+// DELETE remove da fila de atendimento (heap, árvore ou lista) e do LinkedHashMap no servidor
+
+async function retirarDaFilaAtendimento(botao) {
+
+    await retirarPaciente(
+        botao,
+        botao.getAttribute("data-codigo"),
+        botao.getAttribute("data-nome"),
+        "atendimento"
+    );
+
+    chaveListaAtendimento = null;
+
+    atualizarDashboard();
+
+}
+
+// Confirma e faz o DELETE. Devolve true se o paciente saiu.
+
+async function retirarPaciente(botao, codigo, nome, fila) {
+
     const confirmou = confirm(
-        "Retirar " + codigo + " (" + (nome || "sem nome") + ") da fila de triagem?\n\n" +
+        "Retirar " + codigo + " (" + (nome || "sem nome") + ") da fila de " + fila + "?\n\n" +
         "O cadastro é apagado e a senha não será chamada."
     );
 
     if (!confirmou) {
 
-        return;
+        return false;
 
     }
 
-    await comBotao(botao, async function () {
+    return await comBotao(botao, async function () {
 
         try {
 
@@ -1331,11 +1485,6 @@ async function retirarDaTriagem(botao, codigo, nome) {
         }
 
     });
-
-    // Redesenha na hora, sem esperar o ciclo de 4 s
-    ultimaFilaTriagem = null;
-
-    carregarFilaTriagem();
 
 }
 
@@ -1393,9 +1542,7 @@ async function carregarFilaTriagem() {
         pacientes.filter(
             function (paciente) {
 
-                return paciente.status === "Aguardando triagem" &&
-                    paciente.horarioChamadaTriagem &&
-                    !paciente.posicao;
+                return paciente.status === "Em triagem";
 
             }
         );
@@ -1517,9 +1664,9 @@ async function carregarFilaTriagem() {
                                 class="btn-iniciar secundario"
                                 data-acao="iniciar"
                                 data-codigo="${escaparHTML(paciente.codigo)}"
-                                title="Iniciar a triagem fora da ordem da fila">
+                                title="Abre a triagem deste paciente sem chamar no painel">
                                 <i class="bi bi-play-fill"></i>
-                                Iniciar triagem
+                                Triagem fora da ordem
                             </button>
                         `;
 
@@ -1600,6 +1747,21 @@ if (totalPacientes) {
                 if (seletor) {
 
                     alterarPrioridade(seletor);
+
+                }
+
+            }
+        );
+
+        listaAtendimento.addEventListener(
+            "click",
+            function (evento) {
+
+                const botao = evento.target.closest("button[data-acao='retirar']");
+
+                if (botao) {
+
+                    retirarDaFilaAtendimento(botao);
 
                 }
 
@@ -1776,8 +1938,8 @@ async function carregarDashboard() {
 
     // CONTADORES (GET /api/estatisticas)
 
-    // Atendimentos do dia: "Em atendimento" + "Atendido"
-    totalPacientes.textContent = estatisticas.atendidos;
+    // Consultas finalizadas: status "Atendido"
+    totalPacientes.textContent = estatisticas.finalizados;
 
     aguardandoTriagem.textContent = estatisticas.aguardandoTriagem;
 
@@ -1901,7 +2063,7 @@ function desenharFilaAtendimento(fila) {
                             ${escaparHTML(local)}
                         </div>
 
-                        <div>
+                        <div class="dashboard-patient-acoes">
                             <select
                                 class="form-select form-select-sm seletor-prioridade"
                                 data-codigo="${escaparHTML(paciente.codigo)}"
@@ -1910,6 +2072,16 @@ function desenharFilaAtendimento(fila) {
                                 title="Alterar prioridade">
                                 ${opcoes}
                             </select>
+                            <button
+                                type="button"
+                                class="btn-remover"
+                                data-acao="retirar"
+                                data-codigo="${escaparHTML(paciente.codigo)}"
+                                data-nome="${escaparHTML(paciente.nome)}"
+                                title="Retirar ${escaparHTML(paciente.codigo)} da fila de atendimento"
+                                aria-label="Retirar ${escaparHTML(paciente.codigo)} da fila de atendimento">
+                                <i class="bi bi-trash3"></i>
+                            </button>
                         </div>
 
                     </div>

@@ -75,7 +75,7 @@ class ApiServidorTest {
         assertEquals("2026-11-09T13:20:00", cadastro.obj().get("horarioChegada"));
         assertEquals("/api/pacientes/P001", cadastro.bruta().headers().firstValue("Location").orElse(""));
 
-        enviar("POST", "/api/pacientes", "{\"nome\":\"Bia\",\"idade\":40}");
+        enviar("POST", "/api/pacientes", "{\"nome\":\"Bia\",\"idade\":40,\"queixa\":\"Febre\"}");
 
         Resposta triagem = get("/api/fila-triagem");
         assertEquals(List.of("P001", "P002"), triagem.lista().stream().map(p -> p.get("codigo")).toList());
@@ -94,7 +94,7 @@ class ApiServidorTest {
         assertEquals("2026-11-09T13:35:00", classificado.obj().get("horarioTriagem"));
         assertEquals(1L, classificado.obj().get("posicao"));
 
-        enviar("POST", "/api/pacientes/p2/classificacao", "{\"prioridade\":1}");
+        enviar("POST", "/api/pacientes/p2/classificacao", "{\"prioridade\":1,\"especialidade\":\"Clínico Geral\",\"sala\":\"Sala 01\"}");
         assertEquals(List.of("P002", "P001"),
                 get("/api/fila-atendimento").lista().stream().map(p -> p.get("codigo")).toList());
 
@@ -139,7 +139,7 @@ class ApiServidorTest {
 
     @Test
     void errosRespondemComCodigoEMensagem() throws Exception {
-        Resposta semNome = enviar("POST", "/api/pacientes", "{\"idade\":30}");
+        Resposta semNome = enviar("POST", "/api/pacientes", "{\"idade\":30,\"queixa\":\"Febre\"}");
         assertEquals(400, semNome.status());
         assertTrue(((String) semNome.obj().get("erro")).contains("nome"));
 
@@ -149,13 +149,13 @@ class ApiServidorTest {
         assertEquals(400, enviar("POST", "/api/pacientes", "[1]").status());
         assertEquals(404, get("/api/pacientes/P099").status());
         assertEquals(400, get("/api/pacientes/A123").status());
-        assertEquals(404, enviar("POST", "/api/pacientes/P099/classificacao", "{\"prioridade\":1}").status());
+        assertEquals(404, enviar("POST", "/api/pacientes/P099/classificacao", "{\"prioridade\":1,\"especialidade\":\"Clínico Geral\",\"sala\":\"Sala 01\"}").status());
 
-        enviar("POST", "/api/pacientes", "{\"nome\":\"Ana\",\"idade\":30}");
-        assertEquals(400, enviar("POST", "/api/pacientes/P001/classificacao", "{\"prioridade\":\"Roxo\"}").status());
+        enviar("POST", "/api/pacientes", "{\"nome\":\"Ana\",\"idade\":30,\"queixa\":\"Febre\"}");
+        assertEquals(400, enviar("POST", "/api/pacientes/P001/classificacao", "{\"prioridade\":\"Roxo\",\"especialidade\":\"Clínico Geral\",\"sala\":\"Sala 01\"}").status());
         assertEquals(409, enviar("PUT", "/api/pacientes/P001/prioridade", "{\"prioridade\":1}").status()); // ainda na triagem
-        assertEquals(200, enviar("POST", "/api/pacientes/P001/classificacao", "{\"prioridade\":3}").status());
-        assertEquals(409, enviar("POST", "/api/pacientes/P001/classificacao", "{\"prioridade\":3}").status()); // de novo
+        assertEquals(200, enviar("POST", "/api/pacientes/P001/classificacao", "{\"prioridade\":3,\"especialidade\":\"Clínico Geral\",\"sala\":\"Sala 01\"}").status());
+        assertEquals(409, enviar("POST", "/api/pacientes/P001/classificacao", "{\"prioridade\":3,\"especialidade\":\"Clínico Geral\",\"sala\":\"Sala 01\"}").status()); // de novo
 
         assertEquals(404, get("/api/nada").status());
         assertEquals(405, enviar("DELETE", "/api/pacientes", null).status());

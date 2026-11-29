@@ -74,7 +74,7 @@ public class Paciente {
 
     void classificar(Prioridade prioridade, String especialidade, String sala, String observacao,
                      LocalDateTime horario) {
-        if (status != StatusPaciente.AGUARDANDO_TRIAGEM) {
+        if (status != StatusPaciente.AGUARDANDO_TRIAGEM && status != StatusPaciente.EM_TRIAGEM) {
             throw new IllegalStateException("O paciente " + getCodigoFormatado() + " já foi classificado.");
         }
 
@@ -91,9 +91,13 @@ public class Paciente {
         this.horarioAtendimento = horario;
     }
 
-    /** Marca a chamada no painel para a triagem. O status continua "Aguardando triagem" até classificar. */
+    /**
+     * Marca a chamada no painel para a triagem: o status passa para "Em triagem" até classificar.
+     * Com null (novo dia), volta para "Aguardando triagem".
+     */
     void marcarChamadaTriagem(LocalDateTime horario) {
         this.horarioChamadaTriagem = horario;
+        this.status = horario == null ? StatusPaciente.AGUARDANDO_TRIAGEM : StatusPaciente.EM_TRIAGEM;
     }
 
     /** Fim da consulta ("Atendido"). Só para quem está "Em atendimento". */

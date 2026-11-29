@@ -59,8 +59,8 @@ class TriagemServiceTest {
         assertSame(a, s.consultarProximoTriagem());
         assertSame(a, s.chamarParaTriagem());
         assertEquals(List.of(b), s.listarFilaTriagem());
-        // Chamado, mas ainda sem cor: continua "Aguardando triagem" até ser classificado.
-        assertEquals(StatusPaciente.AGUARDANDO_TRIAGEM, a.getStatus());
+        // Chamado, mas ainda sem cor: fica "Em triagem" até ser classificado.
+        assertEquals(StatusPaciente.EM_TRIAGEM, a.getStatus());
         assertSame(b, s.chamarParaTriagem());
         assertNull(s.chamarParaTriagem());
     }
@@ -89,10 +89,10 @@ class TriagemServiceTest {
         assertNull(s.rechamar());
         assertEquals(List.of(c), s.listarTodos());
 
-        // Classificado não sai; inexistente dá erro. O código não é reaproveitado.
+        // Em atendimento não sai; inexistente dá erro. O código não é reaproveitado.
         s.classificar(c.getCodigo(), 3);
+        s.chamarProximo();
         assertThrows(IllegalStateException.class, () -> s.removerPaciente(c.getCodigo()));
-        assertEquals(1, s.quantidadeAguardando());
         assertThrows(IllegalArgumentException.class, () -> s.removerPaciente(b.getCodigo()));
         assertEquals("P004", s.cadastrarPaciente("D", 30).getCodigoFormatado());
     }
@@ -213,6 +213,31 @@ class TriagemServiceTest {
         assertTrue(s.alterarPrioridade(joao.getCodigo(), 2));
         assertEquals("João", s.listarFilaOrdenada().get(0).getNome());
         assertFalse(s.alterarPrioridade(99, 1));
+    }
+
+    @ParameterizedTest
+    @MethodSource("filas")
+    void removerTiraDaFilaDeAtendimento(FilaAtendimento fila) {
+        TriagemService s = new TriagemService(fila, new RelogioFalso(INICIO));
+        Paciente a = novo(s, "A", 3);
+        Paciente b = novo(s, "B", 1);
+        Paciente c = novo(s, "C", 4);
+
+        assertSame(b, s.removerPaciente(b.getCodigo())); // era o primeiro da fila
+        assertEquals(List.of(a, c), s.listarFilaOrdenada());
+        assertEquals(2, s.quantidadeAguardando());
+        assertNull(s.buscarPaciente(b.getCodigo()));
+        assertEquals(-1, s.posicaoNaFila(b.getCodigo()));
+
+        assertSame(a, s.chamarProximo());
+        assertThrows(IllegalStateException.class, () -> s.removerPaciente(a.getCodigo())); // em atendimento
+        s.finalizarAtendimento(a.getCodigo());
+        assertThrows(IllegalStateException.class, () -> s.removerPaciente(a.getCodigo())); // atendido
+
+        s.removerPaciente(c.getCodigo());
+        assertEquals(0, s.quantidadeAguardando());
+        assertNull(s.chamarProximo());
+        assertEquals(1, s.gerarEstatisticas().total());
     }
 
     static Stream<FilaAtendimento> filas() {

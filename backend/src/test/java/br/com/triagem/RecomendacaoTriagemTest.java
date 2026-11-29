@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -98,6 +99,19 @@ class RecomendacaoTriagemTest {
 
         // Só troca quando a regra é de clínica geral.
         assertEquals("Ortopedia", recomendacao.recomendar("fratura no braço", 8).especialidade());
+    }
+
+    @Test
+    void justificativaCitaCorEEspecialidadeFinaisUmaVez() {
+        RecomendacaoTriagem.Resultado r = recomendacao.recomendar("receita", 0); // Azul → Verde, Pediatria
+        String texto = r.justificativa();
+
+        assertTrue(texto.startsWith("Palavra-chave \"receita\""), texto);
+        assertTrue(texto.contains("Recomendação: Verde, Pediatria."), texto);
+        assertTrue(texto.indexOf("Recomendação:") < texto.indexOf("pela idade"), texto);
+        assertFalse(texto.contains("Sugestão"), texto);
+        assertFalse(texto.contains("Azul"), texto);
+        assertFalse(texto.contains("Clínico Geral"), texto);
     }
 
     @Test

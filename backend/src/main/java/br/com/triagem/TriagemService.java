@@ -109,7 +109,7 @@ public class TriagemService {
 
     /**
      * Tira o primeiro da fila de triagem para ser classificado; null se a fila estiver vazia.
-     * O status continua "Aguardando triagem" até classificar(), como no site.
+     * O status passa para "Em triagem" até classificar().
      * A chamada vai para o painel da TV.
      */
     public Paciente chamarParaTriagem() {
@@ -136,13 +136,14 @@ public class TriagemService {
     }
 
     /**
-     * Retira um paciente que ainda não foi classificado (desistiu, cadastro errado...).
-     * Vale para quem está na fila de triagem e para quem já foi chamado para a triagem e ainda não tem cor.
-     * Sai da fila de triagem e do LinkedHashMap: some da lista, da busca e das estatísticas.
+     * Retira um paciente que ainda não foi chamado pelo médico (desistiu, cadastro errado...).
+     * Vale para quem está na fila de triagem, para quem está em triagem e para quem já foi classificado
+     * e aguarda na fila de atendimento.
+     * Sai da fila em que estava e do LinkedHashMap: some da lista, da busca e das estatísticas.
      * As chamadas dele também saem do painel da TV, para o Rechamar não anunciar quem já foi embora.
      *
      * @throws IllegalArgumentException código inexistente
-     * @throws IllegalStateException    paciente já classificado (fila de atendimento, em atendimento ou atendido)
+     * @throws IllegalStateException    paciente em atendimento ou já atendido
      */
     public Paciente removerPaciente(int codigo) {
         Paciente paciente = pacientesPorCodigo.get(codigo);
@@ -151,15 +152,22 @@ public class TriagemService {
             throw new IllegalArgumentException("Paciente " + Paciente.formatarCodigo(codigo) + " não encontrado.");
         }
 
-        if (paciente.getStatus() != StatusPaciente.AGUARDANDO_TRIAGEM) {
-            throw new IllegalStateException("Só dá para remover quem ainda aguarda a triagem ("
-                    + paciente.getCodigoFormatado() + " já foi classificado e está \""
-                    + paciente.getStatus().getDescricao() + "\").");
+        StatusPaciente status = paciente.getStatus();
+        if (status == StatusPaciente.EM_ATENDIMENTO || status == StatusPaciente.ATENDIDO) {
+            throw new IllegalStateException("Só dá para remover quem ainda não foi chamado pelo médico ("
+                    + paciente.getCodigoFormatado() + " está \"" + status.getDescricao() + "\").");
         }
 
-        // O(n): remove(Object) percorre a ArrayDeque do início até achar o paciente e depois
-        // fecha o buraco. Não faz nada se ele já tinha sido chamado (já saiu da fila).
-        filaTriagem.remove(paciente);
+        if (status == StatusPaciente.AGUARDANDO_ATENDIMENTO) {
+            // Heap O(n), árvore O(log n), lista O(n).
+            long inicio = System.nanoTime();
+            fila.remover(paciente);
+            contarOperacoes(1, inicio);
+        } else {
+            // O(n): remove(Object) percorre a ArrayDeque do início até achar o paciente e depois
+            // fecha o buraco. Não faz nada se ele já tinha sido chamado (já saiu da fila).
+            filaTriagem.remove(paciente);
+        }
         pacientesPorCodigo.remove(codigo); // O(1) em média
         // O(c), c <= MAX_CHAMADAS: tira as chamadas dele do histórico do painel.
         chamadas.removeIf(chamada -> chamada.codigo().equals(paciente.getCodigoFormatado()));
@@ -346,12 +354,13 @@ public class TriagemService {
             porCor.put(prioridade, 0);
         }
 
+        // Só quem está na fila de triagem; quem já foi chamado conta em "Em triagem" (contarPorStatus).
         int aguardandoTriagem = 0;
 
         for (Paciente paciente : pacientesPorCodigo.values()) {
-            if (paciente.getPrioridade() == null) {
+            if (paciente.getStatus() == StatusPaciente.AGUARDANDO_TRIAGEM) {
                 aguardandoTriagem++;
-            } else {
+            } else if (paciente.getPrioridade() != null) {
                 porCor.merge(paciente.getPrioridade(), 1, Integer::sum);
             }
         }
@@ -384,7 +393,7 @@ public class TriagemService {
         );
     }
 
-    /** Quantos pacientes há em cada status, com os 4 sempre presentes. */
+    /** Quantos pacientes há em cada status, com todos sempre presentes. */
     public Map<StatusPaciente, Integer> contarPorStatus() {
         Map<StatusPaciente, Integer> contagem = new EnumMap<>(StatusPaciente.class);
         for (StatusPaciente status : StatusPaciente.values()) contagem.put(status, 0);
@@ -394,14 +403,7 @@ public class TriagemService {
 
     /** Quantos foram chamados para a triagem e ainda não foram classificados. */
     public int quantidadeEmTriagem() {
-        int quantidade = 0;
-        for (Paciente paciente : pacientesPorCodigo.values()) {
-            if (paciente.getStatus() == StatusPaciente.AGUARDANDO_TRIAGEM && paciente.getHorarioChamadaTriagem() != null
-                    && !filaTriagem.contains(paciente)) {
-                quantidade++;
-            }
-        }
-        return quantidade;
+        return contarPorStatus().get(StatusPaciente.EM_TRIAGEM);
     }
 
     public String nomeEstrutura() {
@@ -454,7 +456,7 @@ public class TriagemService {
         // Refaz a fila de triagem na ordem de chegada, devolvendo quem tinha sido chamado.
         filaTriagem.clear();
         for (Paciente p : pacientesPorCodigo.values()) {
-            if (p.getStatus() != StatusPaciente.AGUARDANDO_TRIAGEM) continue;
+            if (p.getStatus() != StatusPaciente.AGUARDANDO_TRIAGEM && p.getStatus() != StatusPaciente.EM_TRIAGEM) continue;
 
             p.marcarChamadaTriagem(null);
             filaTriagem.addLast(p);

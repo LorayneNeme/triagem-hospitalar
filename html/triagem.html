@@ -141,6 +141,7 @@
                         <button
                             type="button"
                             class="risk-card risk-red"
+                            aria-pressed="false"
                             data-priority="Vermelho">
                             <span class="risk-icon">
                                 <i class="bi bi-exclamation-triangle-fill"></i>
@@ -156,6 +157,7 @@
                         <button
                             type="button"
                             class="risk-card risk-orange"
+                            aria-pressed="false"
                             data-priority="Laranja">
                             <span class="risk-icon">
                                 <i class="bi bi-exclamation-circle-fill"></i>
@@ -171,6 +173,7 @@
                         <button
                             type="button"
                             class="risk-card risk-yellow"
+                            aria-pressed="false"
                             data-priority="Amarelo">
                             <span class="risk-icon">
                                 <i class="bi bi-exclamation-circle-fill"></i>
@@ -186,6 +189,7 @@
                         <button
                             type="button"
                             class="risk-card risk-green"
+                            aria-pressed="false"
                             data-priority="Verde">
                             <span class="risk-icon">
                                 <i class="bi bi-check-circle-fill"></i>
@@ -201,6 +205,7 @@
                         <button
                             type="button"
                             class="risk-card risk-blue"
+                            aria-pressed="false"
                             data-priority="Azul">
                             <span class="risk-icon">
                                 <i class="bi bi-check-circle-fill"></i>
@@ -222,7 +227,7 @@
                         <!-- ESPECIALIDADE -->
                         <div class="col-md-4">
                             <label for="especialidade" class="form-label">
-                                Especialidade
+                                Especialidade <span>*</span>
                             </label>
                             <select
                                 id="especialidade"
@@ -241,7 +246,7 @@
                         <!-- SALA -->
                         <div class="col-md-4">
                             <label for="sala" class="form-label">
-                                Sala
+                                Sala <span>*</span>
                             </label>
                             <select
                                 id="sala"
@@ -264,7 +269,8 @@
                                 id="observacao"
                                 class="form-control"
                                 rows="3"
-                                placeholder="Digite uma observação, se necessário..."></textarea>
+                                placeholder="Digite uma observação, se necessário..."
+                                maxlength="500"></textarea>
                         </div>
 
                     </div>
@@ -278,6 +284,8 @@
                         </span>
                     </div>
 
+
+                    <p id="avisoConfirmar" class="aviso-confirmar" aria-live="polite" hidden></p>
 
                     <!-- BOTÕES -->
                     <div class="button-area">

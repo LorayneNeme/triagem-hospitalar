@@ -157,6 +157,10 @@ public class Main {
                 System.out.println(posicao > 0 ? "Posição na fila de triagem: " + posicao : "Em triagem agora.");
                 System.out.println("Chegada: " + hora(paciente.getHorarioChegada()));
             }
+            case EM_TRIAGEM -> {
+                System.out.println("Em triagem agora.");
+                System.out.println("Chegada: " + hora(paciente.getHorarioChegada()));
+            }
             case AGUARDANDO_ATENDIMENTO -> {
                 System.out.println("Prioridade: " + paciente.getPrioridade().getDescricao());
                 System.out.println("Posição na fila: " + triagem.posicaoNaFila(codigo));
