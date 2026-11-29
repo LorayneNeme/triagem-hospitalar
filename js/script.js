@@ -1,3 +1,219 @@
+// LEITURA SEGURA DO LOCALSTORAGE
+// Se o valor estiver corrompido, devolve uma lista vazia em vez de quebrar a página.
+
+function lerLista(chave) {
+
+    try {
+
+        const valor =
+            JSON.parse(
+                localStorage.getItem(chave)
+            );
+
+        if (!Array.isArray(valor)) {
+
+            return [];
+
+        }
+
+        return valor.filter(
+            function (item) {
+
+                return item !== null &&
+                    typeof item === "object";
+
+            }
+        );
+
+    } catch (erro) {
+
+        console.warn(
+            "Dado inválido no localStorage (" + chave + "). Usando lista vazia."
+        );
+
+        return [];
+
+    }
+
+}
+
+
+// LEITURA DOS PACIENTES
+// Corrige grafias antigas do status (maiúsculas, espaços) e status ausente.
+
+function statusCanonico(paciente) {
+
+    const validos = [
+        "Aguardando triagem",
+        "Aguardando atendimento",
+        "Em atendimento"
+    ];
+
+    const texto =
+        String(paciente.status || "")
+            .trim()
+            .replace(/\s+/g, " ")
+            .toLowerCase();
+
+    for (let i = 0; i < validos.length; i++) {
+
+        if (validos[i].toLowerCase() === texto) {
+
+            return validos[i];
+
+        }
+
+    }
+
+    if (!texto) {
+
+        return paciente.prioridade
+            ? "Aguardando atendimento"
+            : "Aguardando triagem";
+
+    }
+
+    return paciente.status;
+
+}
+
+function lerPacientes() {
+
+    return lerLista("pacientes").map(
+        function (paciente) {
+
+            paciente.status =
+                statusCanonico(paciente);
+
+            return paciente;
+
+        }
+    );
+
+}
+
+
+// ÚLTIMA CHAMADA DO PAINEL
+// Fica no localStorage para o painel sobreviver a recarregar
+// e para outras abas verem a chamada na hora.
+
+function lerUltimaChamada() {
+
+    try {
+
+        const valor =
+            JSON.parse(
+                localStorage.getItem("ultimaChamada")
+            );
+
+        if (
+            valor &&
+            typeof valor === "object" &&
+            valor.codigo
+        ) {
+
+            return valor;
+
+        }
+
+    } catch (erro) {
+
+        console.warn(
+            "Dado inválido no localStorage (ultimaChamada)."
+        );
+
+    }
+
+    return null;
+
+}
+
+function salvarUltimaChamada(paciente, tipo) {
+
+    localStorage.setItem(
+        "ultimaChamada",
+        JSON.stringify({
+            codigo: paciente.codigo,
+            nome: paciente.nome || "",
+            tipo: tipo,
+            sala: paciente.sala || "",
+            especialidade: paciente.especialidade || "",
+            horario: new Date().toISOString()
+        })
+    );
+
+}
+
+
+// ESCAPE DE HTML
+// Impede que nome ou queixa virem código na página.
+
+function escaparHTML(texto) {
+
+    if (texto === undefined || texto === null) {
+
+        return "";
+
+    }
+
+    return String(texto)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+
+}
+
+
+// CÓDIGO ÚNICO DO PACIENTE
+// Contador sequencial no localStorage, pulando códigos que já existem.
+
+function gerarCodigoPaciente(pacientes) {
+
+    let contador =
+        parseInt(
+            localStorage.getItem("contadorCodigo"),
+            10
+        ) || 0;
+
+    let codigo;
+
+    do {
+
+        contador++;
+
+        codigo =
+            "A" + String(contador).padStart(3, "0");
+
+    } while (
+        pacientes.some(
+            function (p) {
+
+                return p.codigo === codigo;
+
+            }
+        )
+    );
+
+    localStorage.setItem(
+        "contadorCodigo",
+        String(contador)
+    );
+
+    return {
+        codigo: codigo,
+        ordem: contador
+    };
+
+}
+
+
+// Verifica a virada do dia antes de desenhar qualquer lista
+
+verificarNovoDia();
+
+
 // CADASTRO DE PACIENTE
 
 const formulario = document.getElementById("formCadastro");
@@ -8,29 +224,80 @@ if (formulario) {
 
         event.preventDefault();
 
-        const nome = document.getElementById("nome").value;
-        const idade = document.getElementById("idade").value;
+        const nome = document.getElementById("nome").value.trim();
+        const idadeTexto = document.getElementById("idade").value.trim();
         const telefone = document.getElementById("telefone").value;
         const endereco = document.getElementById("endereco").value;
-        const queixa = document.getElementById("queixa").value;
+        const queixa = document.getElementById("queixa").value.trim();
 
-        // Gera o código do paciente
+        // Valida os dados
 
-        const codigo =
-            "A" + Math.floor(100 + Math.random() * 900);
+        const idade = Number(idadeTexto);
+
+        if (!nome) {
+
+            alert("Erro: informe o nome do paciente.");
+
+            return;
+
+        }
+
+        if (
+            idadeTexto === "" ||
+            !Number.isInteger(idade) ||
+            idade < 0 ||
+            idade > 130
+        ) {
+
+            alert("Erro: informe uma idade entre 0 e 130.");
+
+            return;
+
+        }
+
+        const digitosTelefone =
+            telefone.replace(/\D/g, "");
+
+        if (
+            digitosTelefone.length > 0 &&
+            digitosTelefone.length !== 10 &&
+            digitosTelefone.length !== 11
+        ) {
+
+            alert("Erro: telefone incompleto. Use DDD + número.");
+
+            return;
+
+        }
+
+        if (!queixa) {
+
+            alert("Erro: informe a queixa principal.");
+
+            return;
+
+        }
 
         // Recupera pacientes já cadastrados
 
         const pacientesSalvos =
-            JSON.parse(
-                localStorage.getItem("pacientes")
-            ) || [];
+            lerPacientes();
+
+        // Gera o código do paciente
+
+        const novoCodigo =
+            gerarCodigoPaciente(pacientesSalvos);
+
+        const codigo =
+            novoCodigo.codigo;
 
         // Cria o paciente
 
         const paciente = {
 
             codigo: codigo,
+
+            ordemChegada: novoCodigo.ordem,
 
             nome: nome,
 
@@ -278,11 +545,23 @@ if (campoTelefone) {
 
             }
 
-            if (valor.length > 6) {
+            if (valor.length === 11) {
+
+                // Celular: (11) 98765-4321
 
                 valor =
                     valor.replace(
-                        /^(\d{2})(\d{5})(\d{0,4})$/,
+                        /^(\d{2})(\d{5})(\d{4})$/,
+                        "($1) $2-$3"
+                    );
+
+            } else if (valor.length > 6) {
+
+                // Fixo: (11) 2345-6789
+
+                valor =
+                    valor.replace(
+                        /^(\d{2})(\d{4})(\d{0,4})$/,
                         "($1) $2-$3"
                     );
 
@@ -510,14 +789,30 @@ if (btnConfirmar) {
                     ? campoObservacao.value
                     : "";
 
+            if (!especialidade) {
+
+                alert(
+                    "Erro: selecione a especialidade."
+                );
+
+                return;
+
+            }
+
+            if (!sala) {
+
+                alert(
+                    "Erro: selecione a sala."
+                );
+
+                return;
+
+            }
+
             // Recupera pacientes
 
             const pacientes =
-                JSON.parse(
-                    localStorage.getItem(
-                        "pacientes"
-                    )
-                ) || [];
+                lerPacientes();
 
             // Recupera paciente selecionado
 
@@ -546,6 +841,24 @@ if (btnConfirmar) {
 
             }
 
+            // Só classifica quem ainda aguarda triagem
+
+            if (
+                paciente.status !==
+                "Aguardando triagem"
+            ) {
+
+                alert(
+                    "Erro: este paciente já foi classificado."
+                );
+
+                btnConfirmar.disabled =
+                    true;
+
+                return;
+
+            }
+
             // Atualiza os dados
 
             paciente.prioridade =
@@ -563,6 +876,10 @@ if (btnConfirmar) {
             paciente.status =
                 "Aguardando atendimento";
 
+            // O status mudou: a marca de chamado para triagem não vale mais
+
+            delete paciente.chamadoTriagem;
+
             paciente.horarioTriagem =
                 new Date().toISOString();
 
@@ -572,6 +889,11 @@ if (btnConfirmar) {
                 "pacientes",
                 JSON.stringify(pacientes)
             );
+
+            // Impede uma segunda confirmação na mesma tela
+
+            btnConfirmar.disabled =
+                true;
 
             alert(
                 "Classificação realizada com sucesso!\n\n" +
@@ -622,17 +944,20 @@ if (listaPacientes) {
 
     carregarFilaTriagem();
 
+    // Atualiza o tempo de espera a cada minuto
+
+    setInterval(
+        carregarFilaTriagem,
+        60000
+    );
+
 }
 
 
 function carregarFilaTriagem() {
 
     const pacientes =
-        JSON.parse(
-            localStorage.getItem(
-                "pacientes"
-            )
-        ) || [];
+        lerPacientes();
 
     const pacientesAguardando =
         pacientes.filter(
@@ -645,19 +970,7 @@ function carregarFilaTriagem() {
         );
 
     pacientesAguardando.sort(
-        function (a, b) {
-
-            return (
-                new Date(
-                    a.horarioChegada
-                ) -
-
-                new Date(
-                    b.horarioChegada
-                )
-            );
-
-        }
+        compararChegada
     );
 
     if (quantidadePacientes) {
@@ -709,7 +1022,7 @@ function carregarFilaTriagem() {
                     <span>Senha</span>
 
                     <strong>
-                        ${paciente.codigo}
+                        ${escaparHTML(paciente.codigo)}
                     </strong>
 
                 </div>
@@ -717,12 +1030,12 @@ function carregarFilaTriagem() {
                 <div class="patient-info">
 
                     <h3>
-                        ${paciente.nome}
+                        ${escaparHTML(paciente.nome)}
                     </h3>
 
                     <p>
                         <i class="bi bi-chat-left-text"></i>
-                        ${paciente.queixa}
+                        ${escaparHTML(paciente.queixa)}
                     </p>
 
                 </div>
@@ -754,7 +1067,7 @@ function carregarFilaTriagem() {
                     <button
                         type="button"
                         class="btn-iniciar"
-                        data-codigo="${paciente.codigo}">
+                        data-codigo="${escaparHTML(paciente.codigo)}">
 
                         <i class="bi bi-play-fill"></i>
 
@@ -765,7 +1078,7 @@ function carregarFilaTriagem() {
                     <button
                         type="button"
                         class="btn-remover"
-                        data-codigo="${paciente.codigo}"
+                        data-codigo="${escaparHTML(paciente.codigo)}"
                         title="Remover paciente">
 
                         <i class="bi bi-trash3"></i>
@@ -805,6 +1118,37 @@ function carregarFilaTriagem() {
                         codigo
                     );
 
+                    // Registra a chamada para o painel da TV
+
+                    const pacientesAtuais =
+                        lerPacientes();
+
+                    const pacienteIniciado =
+                        pacientesAtuais.find(
+                            function (p) {
+
+                                return p.codigo === codigo;
+
+                            }
+                        );
+
+                    if (pacienteIniciado) {
+
+                        pacienteIniciado.chamadoTriagem =
+                            new Date().toISOString();
+
+                        localStorage.setItem(
+                            "pacientes",
+                            JSON.stringify(pacientesAtuais)
+                        );
+
+                        salvarUltimaChamada(
+                            pacienteIniciado,
+                            "triagem"
+                        );
+
+                    }
+
                     window.location.href =
                         "triagem.html";
 
@@ -832,11 +1176,7 @@ function carregarFilaTriagem() {
                         );
 
                     const pacientes =
-                        JSON.parse(
-                            localStorage.getItem(
-                                "pacientes"
-                            )
-                        ) || [];
+                        lerPacientes();
 
                     const paciente =
                         pacientes.find(
@@ -902,6 +1242,12 @@ function formatarHorario(data) {
     const dataObj =
         new Date(data);
 
+    if (isNaN(dataObj.getTime())) {
+
+        return "--:--";
+
+    }
+
     const horas =
         String(
             dataObj.getHours()
@@ -923,6 +1269,12 @@ function calcularEspera(data) {
 
     const chegada =
         new Date(data);
+
+    if (isNaN(chegada.getTime())) {
+
+        return "Sem horário de chegada";
+
+    }
 
     const agora =
         new Date();
@@ -1023,7 +1375,16 @@ function criarResumoDoDia(pacientes, data) {
 
         data: data,
 
-        total: pacientes.length,
+        // Conta só quem já foi atendido
+
+        total: pacientes.filter(
+            function (paciente) {
+
+                return paciente.status ===
+                    "Em atendimento";
+
+            }
+        ).length,
 
         queixas: {},
 
@@ -1062,7 +1423,15 @@ function criarResumoDoDia(pacientes, data) {
         const idade =
             Number(paciente.idade);
 
-        if (idade <= 12) {
+        if (
+            paciente.idade === "" ||
+            isNaN(idade) ||
+            idade < 0
+        ) {
+
+            // Idade inválida não entra no gráfico
+
+        } else if (idade <= 12) {
 
             resumo.idades["0-12"]++;
 
@@ -1138,26 +1507,44 @@ function verificarNovoDia() {
     // Recupera os pacientes do dia anterior
 
     const pacientes =
-        JSON.parse(
-            localStorage.getItem("pacientes")
-        ) || [];
+        lerPacientes();
+
+
+    // Só os já atendidos vão para o histórico.
+    // Quem ainda aguarda triagem ou atendimento continua na fila.
+
+    const atendidos =
+        pacientes.filter(
+            function (paciente) {
+
+                return paciente.status ===
+                    "Em atendimento";
+
+            }
+        );
+
+    const aguardando =
+        pacientes.filter(
+            function (paciente) {
+
+                return paciente.status !==
+                    "Em atendimento";
+
+            }
+        );
 
 
     // Cria o histórico
 
-    if (pacientes.length > 0) {
+    if (atendidos.length > 0) {
 
         const historico =
-            JSON.parse(
-                localStorage.getItem(
-                    "historicoAtendimentos"
-                )
-            ) || [];
+            lerLista("historicoAtendimentos");
 
 
         const resumo =
             criarResumoDoDia(
-                pacientes,
+                atendidos,
                 ultimaData
             );
 
@@ -1192,11 +1579,26 @@ function verificarNovoDia() {
     }
 
 
-    // Limpa os pacientes do dia anterior
+    // No dia novo, quem ainda aguarda pode ser chamado de novo
+
+    aguardando.forEach(
+        function (paciente) {
+
+            delete paciente.chamadoTriagem;
+
+        }
+    );
+
+
+    // Tira da lista só os pacientes já atendidos
 
     localStorage.setItem(
         "pacientes",
-        JSON.stringify([])
+        JSON.stringify(aguardando)
+    );
+
+    localStorage.removeItem(
+        "ultimaChamada"
     );
 
 
@@ -1210,9 +1612,8 @@ function verificarNovoDia() {
 }
 
 
-// Executa a verificação do dia
-
-verificarNovoDia();
+// A verificação do dia roda no início do arquivo,
+// antes de qualquer lista ser desenhada.
 
 
 // Só executa se estiver no Dashboard
@@ -1229,15 +1630,22 @@ if (totalPacientes) {
 function carregarDashboard() {
 
     const pacientes =
-        JSON.parse(
-            localStorage.getItem("pacientes")
-        ) || [];
+        lerPacientes();
 
 
     // CONTADORES
 
+    // Atendimentos do dia: só quem já foi chamado para consulta
+
     totalPacientes.textContent =
-        pacientes.length;
+        pacientes.filter(
+            function (paciente) {
+
+                return paciente.status ===
+                    "Em atendimento";
+
+            }
+        ).length;
 
 
     aguardandoTriagem.textContent =
@@ -1340,6 +1748,13 @@ function carregarDashboard() {
         );
 
 
+    // Mesma ordem do painel: prioridade e, empatando, chegada
+
+    pacientesAtendimento.sort(
+        compararPrioridade
+    );
+
+
     listaAtendimento.innerHTML = "";
 
 
@@ -1368,27 +1783,27 @@ function carregarDashboard() {
                 card.innerHTML = `
 
                     <div class="dashboard-patient-code">
-                        ${paciente.codigo}
+                        ${escaparHTML(paciente.codigo)}
                     </div>
 
                     <div class="dashboard-patient-info">
 
                         <strong>
-                            ${paciente.nome}
+                            ${escaparHTML(paciente.nome)}
                         </strong>
 
                         <span>
-                            Queixa: ${paciente.queixa}
+                            Queixa: ${escaparHTML(paciente.queixa)}
                         </span>
 
                     </div>
 
                     <div class="dashboard-patient-priority">
-                        ${paciente.prioridade}
+                        ${escaparHTML(paciente.prioridade)}
                     </div>
 
                     <div class="dashboard-patient-specialty">
-                        ${paciente.especialidade || "Não informado"}
+                        ${escaparHTML(paciente.especialidade || "Não informado")}
                     </div>
 
                     <div>
@@ -1444,20 +1859,23 @@ function atualizarGraficos(pacientes) {
 
     if (typeof Chart === "undefined") {
 
-        console.error(
-            "Chart.js não foi carregado."
-        );
+        // Se o CDN reserva ainda está carregando,
+        // os gráficos são desenhados quando ele terminar.
+
+        if (!window.chartReservaCarregando) {
+
+            console.error(
+                "Chart.js não foi carregado."
+            );
+
+        }
 
         return;
     }
 
 
     const historico =
-        JSON.parse(
-            localStorage.getItem(
-                "historicoAtendimentos"
-            )
-        ) || [];
+        lerLista("historicoAtendimentos");
 
 
     const hoje =
@@ -1477,7 +1895,8 @@ function atualizarGraficos(pacientes) {
         historico.filter(
             function (item) {
 
-                return item.data !== hoje;
+                return typeof item.data === "string" &&
+                    item.data !== hoje;
 
             }
         );
@@ -2097,6 +2516,11 @@ if (
     let pacienteChamado =
         null;
 
+    // Tipo da última chamada, usado pelo "Rechamar"
+
+    let tipoUltimaChamada =
+        "triagem";
+
 
     // TRIAGEM
 
@@ -2167,24 +2591,21 @@ if (
         function () {
 
             const pacientes =
-                JSON.parse(
-                    localStorage.getItem(
-                        "pacientes"
-                    )
-                ) || [];
+                lerPacientes();
 
             let pacientesDisponiveis =
                 [];
 
 
             // FILA DA TRIAGEM
+            // Pula quem já foi chamado para a triagem
 
             if (
                 tipoChamada ===
                 "triagem"
             ) {
 
-                pacientesDisponiveis =
+                const aguardandoTriagem =
                     pacientes.filter(
                         function (paciente) {
 
@@ -2194,21 +2615,40 @@ if (
                         }
                     );
 
+                pacientesDisponiveis =
+                    aguardandoTriagem.filter(
+                        function (paciente) {
+
+                            return !paciente.chamadoTriagem;
+
+                        }
+                    );
+
                 pacientesDisponiveis.sort(
-                    function (a, b) {
+                    compararChegada
+                );
 
-                        return (
-                            new Date(
-                                a.horarioChegada
-                            ) -
+                // Todos já foram chamados e ninguém foi triado:
+                // chama de novo quem foi chamado há mais tempo
 
-                            new Date(
-                                b.horarioChegada
-                            )
+                if (pacientesDisponiveis.length === 0) {
+
+                    pacientesDisponiveis =
+                        aguardandoTriagem.sort(
+                            function (a, b) {
+
+                                const diferenca =
+                                    (Date.parse(a.chamadoTriagem) || 0) -
+                                    (Date.parse(b.chamadoTriagem) || 0);
+
+                                return diferenca !== 0
+                                    ? diferenca
+                                    : compararChegada(a, b);
+
+                            }
                         );
 
-                    }
-                );
+                }
 
             }
 
@@ -2227,42 +2667,10 @@ if (
                         }
                     );
 
+                // Prioridade e, empatando, ordem de chegada
+
                 pacientesDisponiveis.sort(
-                    function (a, b) {
-
-                        const prioridadeA =
-                            pesoPrioridade(
-                                a.prioridade
-                            );
-
-                        const prioridadeB =
-                            pesoPrioridade(
-                                b.prioridade
-                            );
-
-                        if (
-                            prioridadeA !==
-                            prioridadeB
-                        ) {
-
-                            return (
-                                prioridadeA -
-                                prioridadeB
-                            );
-
-                        }
-
-                        return (
-                            new Date(
-                                a.horarioTriagem || 0
-                            ) -
-
-                            new Date(
-                                b.horarioTriagem || 0
-                            )
-                        );
-
-                    }
+                    compararPrioridade
                 );
 
             }
@@ -2294,48 +2702,54 @@ if (
                 pacientesDisponiveis[0];
 
 
-            // Se for consulta,
-            // muda o status para Em atendimento
+            // Se for consulta, muda o status para Em atendimento.
+            // Se for triagem, marca como chamado para não repetir.
 
-            if (
-                tipoChamada ===
-                "consulta"
-            ) {
+            const indice =
+                pacientes.indexOf(
+                    pacienteChamado
+                );
 
-                const indice =
-                    pacientes.findIndex(
-                        function (paciente) {
+            if (indice !== -1) {
 
-                            return paciente.codigo ===
-                                pacienteChamado.codigo;
-
-                        }
-                    );
-
-                if (indice !== -1) {
+                if (
+                    tipoChamada ===
+                    "consulta"
+                ) {
 
                     pacientes[indice].status =
                         "Em atendimento";
 
-                    localStorage.setItem(
-                        "pacientes",
-                        JSON.stringify(
-                            pacientes
-                        )
-                    );
+                } else {
 
-                    // Atualiza o objeto mostrado
-
-                    pacienteChamado =
-                        pacientes[indice];
+                    pacientes[indice].chamadoTriagem =
+                        new Date().toISOString();
 
                 }
+
+                localStorage.setItem(
+                    "pacientes",
+                    JSON.stringify(
+                        pacientes
+                    )
+                );
 
             }
 
 
+            tipoUltimaChamada =
+                tipoChamada;
+
+            // Guarda a chamada para recarregar e para outras abas
+
+            salvarUltimaChamada(
+                pacienteChamado,
+                tipoUltimaChamada
+            );
+
             mostrarPacientePainel(
-                pacienteChamado
+                pacienteChamado,
+                tipoUltimaChamada
             );
 
         }
@@ -2350,6 +2764,14 @@ if (
             "click",
             function () {
 
+                // Sem chamada nesta página, usa a última salva
+
+                if (!pacienteChamado) {
+
+                    restaurarUltimaChamada(true);
+
+                }
+
                 if (!pacienteChamado) {
 
                     alert(
@@ -2360,8 +2782,12 @@ if (
 
                 }
 
+                // Usa o tipo da chamada original,
+                // mesmo que o modo tenha mudado depois
+
                 mostrarPacientePainel(
-                    pacienteChamado
+                    pacienteChamado,
+                    tipoUltimaChamada
                 );
 
             }
@@ -2370,10 +2796,129 @@ if (
     }
 
 
+    // RESTAURA A ÚLTIMA CHAMADA SALVA
+
+    function restaurarUltimaChamada(falar) {
+
+        const ultima =
+            lerUltimaChamada();
+
+        if (!ultima) {
+
+            return false;
+
+        }
+
+        pacienteChamado =
+            ultima;
+
+        tipoUltimaChamada =
+            ultima.tipo === "consulta"
+                ? "consulta"
+                : "triagem";
+
+        if (falar) {
+
+            mostrarPacientePainel(
+                pacienteChamado,
+                tipoUltimaChamada
+            );
+
+        } else {
+
+            mostrarPacientePainel(
+                pacienteChamado,
+                tipoUltimaChamada,
+                true
+            );
+
+        }
+
+        return true;
+
+    }
+
+
+    // Ao abrir o painel, mostra a última chamada (sem voz)
+
+    restaurarUltimaChamada(false);
+
+
+    // Chamadas feitas em outra aba aparecem na hora
+
+    window.addEventListener(
+        "storage",
+        function (evento) {
+
+            if (
+                evento.key ===
+                "ultimaChamada"
+            ) {
+
+                if (lerUltimaChamada()) {
+
+                    restaurarUltimaChamada(true);
+
+                } else {
+
+                    pacienteChamado = null;
+
+                    limparPainel();
+
+                }
+
+                return;
+
+            }
+
+            if (
+                evento.key ===
+                    "pacientes" &&
+                pacienteChamado &&
+                painelSenha &&
+                painelSenha.textContent ===
+                    pacienteChamado.codigo
+            ) {
+
+                // Atualiza nome, sala e especialidade do paciente na tela
+
+                const atual =
+                    lerPacientes().find(
+                        function (p) {
+
+                            return p.codigo ===
+                                pacienteChamado.codigo;
+
+                        }
+                    );
+
+                if (atual) {
+
+                    pacienteChamado =
+                        atual;
+
+                    mostrarPacientePainel(
+                        atual,
+                        tipoUltimaChamada,
+                        true
+                    );
+
+                }
+
+            }
+
+        }
+    );
+
+
     // MOSTRA O PACIENTE
 
+    // silencioso = true: só atualiza a tela, sem voz e sem animação
+
     function mostrarPacientePainel(
-        paciente
+        paciente,
+        tipo,
+        silencioso
     ) {
 
         if (!paciente) {
@@ -2386,11 +2931,11 @@ if (
             paciente.codigo;
 
         painelNome.textContent =
-            paciente.nome;
+            paciente.nome || "";
 
 
         if (
-            tipoChamada ===
+            tipo ===
             "triagem"
         ) {
 
@@ -2400,12 +2945,16 @@ if (
             painelDestino.textContent =
                 "TRIAGEM";
 
-            falarChamada(
-                paciente.codigo,
-                paciente.nome,
-                "triagem",
-                ""
-            );
+            if (!silencioso) {
+
+                falarChamada(
+                    paciente.codigo,
+                    paciente.nome,
+                    "triagem",
+                    ""
+                );
+
+            }
 
         }
 
@@ -2428,17 +2977,21 @@ if (
                 " — " +
                 especialidade;
 
-            falarChamada(
-                paciente.codigo,
-                paciente.nome,
-                "consulta",
-                sala
-            );
+            if (!silencioso) {
+
+                falarChamada(
+                    paciente.codigo,
+                    paciente.nome,
+                    "consulta",
+                    sala
+                );
+
+            }
 
         }
 
 
-        if (painelTv) {
+        if (painelTv && !silencioso) {
 
             painelTv.classList.remove(
                 "chamada-animada"
@@ -2709,5 +3262,66 @@ function pesoPrioridade(
     }
 
     return 6;
+
+}
+
+
+// ORDEM DE CHEGADA
+// Desempate pelo horário de chegada e, empatando, pela ordem de cadastro.
+// Pacientes antigos sem ordemChegada ficam na ordem em que foram salvos
+// (o sort do navegador é estável).
+
+function tempoChegada(paciente) {
+
+    const tempo =
+        new Date(
+            paciente.horarioChegada
+        ).getTime();
+
+    return isNaN(tempo)
+        ? 0
+        : tempo;
+
+}
+
+function compararChegada(a, b) {
+
+    const diferenca =
+        tempoChegada(a) -
+        tempoChegada(b);
+
+    if (diferenca !== 0) {
+
+        return diferenca;
+
+    }
+
+    if (
+        typeof a.ordemChegada === "number" &&
+        typeof b.ordemChegada === "number"
+    ) {
+
+        return a.ordemChegada -
+            b.ordemChegada;
+
+    }
+
+    return 0;
+
+}
+
+function compararPrioridade(a, b) {
+
+    const diferenca =
+        pesoPrioridade(a.prioridade) -
+        pesoPrioridade(b.prioridade);
+
+    if (diferenca !== 0) {
+
+        return diferenca;
+
+    }
+
+    return compararChegada(a, b);
 
 }
