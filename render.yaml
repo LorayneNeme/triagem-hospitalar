@@ -1,0 +1,17 @@
+# Blueprint do Render: site + API num serviço Docker, plano gratuito.
+# No painel do Render: New > Blueprint e escolha este repositório.
+#
+# Os dados ficam só em memória (nas estruturas de dados do backend). No plano gratuito o serviço
+# "dorme" depois de 15 min sem acesso; ao acordar, começa com as filas vazias.
+services:
+  - type: web
+    name: triagem-hospitalar
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/saude
+    envVars:
+      # Fila de atendimento padrão: heap (PriorityQueue).
+      - key: FILA_ESTRUTURA
+        value: heap

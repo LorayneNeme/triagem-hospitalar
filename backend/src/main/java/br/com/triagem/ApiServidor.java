@@ -8,24 +8,40 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
- * API HTTP do TriagemService, para o site chamar com fetch().
- * Usa o servidor que já vem no JDK (com.sun.net.httpserver): nenhuma dependência.
+ * API HTTP do TriagemService, para o site chamar com fetch(). Também serve o próprio site
+ * (html/, css/, js/), para hospedar tudo num serviço só.
+ * Usa o servidor que já vem no JDK (com.sun.net.httpserver).
  *
- * Executar: java -cp target/classes br.com.triagem.ApiServidor [porta]   (padrão 8080)
+ * Executar: java -jar target/triagem-hospitalar.jar [porta]
+ * Variáveis de ambiente (todas opcionais):
+ * - PORT            porta (padrão 8080). O argumento da linha de comando tem preferência.
+ * - SITE_DIR        pasta com html/, css/ e js/ (padrão: "..", a raiz do repositório quando roda de backend/)
+ * - FILA_ESTRUTURA  heap (padrão, PriorityQueue), arvore (TreeSet) ou lista (ArrayList ordenada).
+ * Os dados ficam só em memória, nas estruturas de dados: ao parar o servidor, tudo é perdido.
  * Rotas e exemplos: README do backend, seção "API HTTP".
  */
 public final class ApiServidor {
 
     private static final DateTimeFormatter HORARIO = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss");
+
+    /** Quantas chamadas anteriores o painel devolve, além da última. */
+    private static final int CHAMADAS_ANTERIORES = 5;
 
     private final TriagemService triagem;
 
@@ -33,19 +49,78 @@ public final class ApiServidor {
         this.triagem = triagem;
     }
 
-    /** Sobe o servidor e devolve a instância (para parar: stop(0)). Porta 0 = qualquer porta livre. */
+    /** Sobe só a API e devolve a instância (para parar: stop(0)). Porta 0 = qualquer porta livre. */
     public static HttpServer iniciar(TriagemService triagem, int porta) throws IOException {
-        HttpServer servidor = HttpServer.create(new InetSocketAddress(porta), 0);
+        return iniciar(triagem, porta, null);
+    }
+
+    /**
+     * Sobe a API em /api e, se pastaSite não for null, o site em / (redireciona para /html/index.html).
+     * Escuta em todas as interfaces (0.0.0.0), como o Docker e a hospedagem exigem.
+     */
+    public static HttpServer iniciar(TriagemService triagem, int porta, Path pastaSite) throws IOException {
+        HttpServer servidor = HttpServer.create(new InetSocketAddress(porta), 0); // sem host = 0.0.0.0
         ApiServidor api = new ApiServidor(triagem);
         servidor.createContext("/api", api::atender);
-        servidor.start(); // executor padrão: uma thread atende um pedido por vez
+        if (pastaSite != null) servidor.createContext("/", new SiteEstatico(pastaSite));
+
+        // Algumas threads: a TV consulta o painel a cada 2 s enquanto o site carrega arquivos.
+        // A API continua atendendo um pedido por vez (synchronized), então as filas não se misturam.
+        ExecutorService threads = Executors.newFixedThreadPool(8, tarefa -> {
+            Thread thread = new Thread(tarefa, "http-triagem");
+            thread.setDaemon(true);
+            return thread;
+        });
+        servidor.setExecutor(threads);
+        servidor.start();
         return servidor;
     }
 
     public static void main(String[] args) throws IOException {
-        int porta = args.length > 0 ? Integer.parseInt(args[0]) : 8080;
-        iniciar(new TriagemService(), porta);
-        System.out.println("API da triagem em http://localhost:" + porta + "/api (Ctrl+C para parar)");
+        int porta = args.length > 0 ? Integer.parseInt(args[0]) : lerPorta(System.getenv("PORT"));
+        Path pastaSite = encontrarPastaSite(System.getenv("SITE_DIR"));
+        FilaAtendimento fila = escolherFila(System.getenv("FILA_ESTRUTURA"));
+
+        TriagemService triagem = new TriagemService(fila, LocalDateTime::now);
+        HttpServer servidor = iniciar(triagem, porta, pastaSite);
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> servidor.stop(1)));
+
+        System.out.println("Fila de atendimento: " + fila.nome() + " (dados só em memória)");
+        System.out.println("Site: " + (pastaSite == null ? "não encontrado (defina SITE_DIR)" : pastaSite.toAbsolutePath().normalize()));
+        System.out.println("Servidor em http://localhost:" + porta + "/ e API em /api (Ctrl+C para parar)");
+    }
+
+    static int lerPorta(String texto) {
+        if (texto == null || texto.isBlank()) return 8080;
+
+        try {
+            return Integer.parseInt(texto.trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("PORT inválida: " + texto);
+        }
+    }
+
+    /** SITE_DIR, ou a primeira de "..", "." que tenha html/index.html. null se não achar. */
+    static Path encontrarPastaSite(String siteDir) {
+        if (siteDir != null && !siteDir.isBlank()) return Path.of(siteDir.trim());
+
+        for (String candidata : List.of("..", ".")) {
+            Path pasta = Path.of(candidata);
+            if (Files.isRegularFile(pasta.resolve("html").resolve("index.html"))) return pasta;
+        }
+
+        return null;
+    }
+
+    static FilaAtendimento escolherFila(String nome) {
+        String valor = nome == null ? "" : nome.trim().toLowerCase(Locale.ROOT);
+
+        return switch (valor) {
+            case "", "heap" -> new FilaHeap();
+            case "arvore", "árvore", "treeset" -> new FilaArvore();
+            case "lista", "lista-ordenada", "arraylist" -> new FilaListaOrdenada();
+            default -> throw new IllegalArgumentException("FILA_ESTRUTURA deve ser heap, arvore ou lista: " + nome);
+        };
     }
 
     // ---------- Resposta e erros ----------
@@ -110,6 +185,8 @@ public final class ApiServidor {
         cabecalhos.set("Access-Control-Allow-Origin", "*");
         cabecalhos.set("Access-Control-Allow-Methods", "GET, POST, PUT, OPTIONS");
         cabecalhos.set("Access-Control-Allow-Headers", "Content-Type");
+        cabecalhos.set("Access-Control-Max-Age", "86400");
+        cabecalhos.set("Cache-Control", "no-store"); // a fila muda a todo momento
         if (resposta.location() != null) cabecalhos.set("Location", resposta.location());
 
         if (resposta.status() == 204) {
@@ -159,6 +236,12 @@ public final class ApiServidor {
                     exigir(metodo, "PUT");
                     return alterarPrioridade(paciente, lerCorpo(troca));
                 }
+
+                if (rota.size() == 3 && rota.get(2).equals("finalizacao")) {
+                    exigir(metodo, "POST");
+                    triagem.finalizarAtendimento(paciente.getCodigo());
+                    return Resposta.ok(paraJson(paciente, null));
+                }
             }
             case "fila-triagem" -> {
                 if (rota.size() == 1) {
@@ -194,6 +277,36 @@ public final class ApiServidor {
                 if (rota.size() == 1) {
                     exigir(metodo, "GET");
                     return Resposta.ok(estatisticas());
+                }
+            }
+            case "painel" -> {
+                if (rota.size() == 1) {
+                    exigir(metodo, "GET");
+                    return Resposta.ok(painel());
+                }
+
+                if (rota.size() == 2 && rota.get(1).equals("rechamar")) {
+                    exigir(metodo, "POST");
+                    Chamada repetida = triagem.rechamar();
+                    return Resposta.okOuVazio(repetida == null ? null : paraJson(repetida));
+                }
+            }
+            case "novo-dia" -> {
+                if (rota.size() == 1) {
+                    exigir(metodo, "POST");
+                    return Resposta.ok(novoDia(lerCorpoOpcional(troca)));
+                }
+            }
+            case "historico" -> {
+                if (rota.size() == 1) {
+                    exigir(metodo, "GET");
+                    return Resposta.ok(triagem.listarHistorico());
+                }
+            }
+            case "saude" -> {
+                if (rota.size() == 1) {
+                    exigir(metodo, "GET");
+                    return Resposta.ok(saude());
                 }
             }
             default -> {
@@ -261,6 +374,7 @@ public final class ApiServidor {
 
     private Map<String, Object> estatisticas() {
         EstatisticasFila e = triagem.gerarEstatisticas();
+        Map<StatusPaciente, Integer> porStatus = triagem.contarPorStatus();
 
         Map<String, Object> porCor = new LinkedHashMap<>();
         e.porCor().forEach((cor, quantidade) -> porCor.put(cor.getDescricao(), quantidade));
@@ -268,8 +382,11 @@ public final class ApiServidor {
         Map<String, Object> json = new LinkedHashMap<>();
         json.put("total", e.total());
         json.put("aguardandoTriagem", e.aguardandoTriagem());
+        json.put("emTriagem", triagem.quantidadeEmTriagem());
         json.put("aguardandoAtendimento", e.aguardandoAtendimento());
         json.put("atendidos", e.atendidos());
+        json.put("emAtendimento", porStatus.get(StatusPaciente.EM_ATENDIMENTO));
+        json.put("finalizados", porStatus.get(StatusPaciente.ATENDIDO)); // status "Atendido"
         json.put("porCor", porCor);
         json.put("tempoMedioEsperaSegundos", e.tempoMedioEspera().getSeconds());
         json.put("maiorTempoEsperaSegundos", e.maiorTempoEspera().getSeconds());
@@ -280,7 +397,58 @@ public final class ApiServidor {
         return json;
     }
 
-    // ---------- Leitura do corpo ----------
+    private Map<String, Object> painel() {
+        List<Chamada> chamadas = triagem.listarChamadas(); // da mais recente para a mais antiga
+
+        List<Map<String, Object>> anteriores = new ArrayList<>();
+        for (int i = 1; i < chamadas.size() && anteriores.size() < CHAMADAS_ANTERIORES; i++) {
+            anteriores.add(paraJson(chamadas.get(i)));
+        }
+
+        Map<String, Object> json = new LinkedHashMap<>();
+        json.put("ultima", chamadas.isEmpty() ? null : paraJson(chamadas.get(0)));
+        json.put("anteriores", anteriores);
+        json.put("aguardandoTriagem", triagem.listarFilaTriagem().size());
+        json.put("aguardandoAtendimento", triagem.quantidadeAguardando());
+        json.put("atualizadoEm", horario(LocalDateTime.now()));
+        return json;
+    }
+
+    private Map<String, Object> novoDia(Map<String, Object> corpo) {
+        LocalDate data = null;
+        Object valor = corpo.get("data");
+        if (valor != null && !String.valueOf(valor).isBlank()) {
+            try {
+                data = LocalDate.parse(String.valueOf(valor).trim());
+            } catch (DateTimeParseException e) {
+                throw new IllegalArgumentException("Data inválida: " + valor + ". Use AAAA-MM-DD.");
+            }
+        }
+
+        TriagemService.NovoDia resultado = triagem.novoDia(data);
+
+        List<String> codigos = new ArrayList<>();
+        for (Paciente p : resultado.arquivados()) codigos.add(p.getCodigoFormatado());
+
+        Map<String, Object> json = new LinkedHashMap<>();
+        json.put("data", resultado.data());
+        json.put("arquivados", codigos.size());
+        json.put("codigosArquivados", codigos);
+        json.put("mantidos", resultado.mantidos());
+        json.put("resumo", resultado.resumo());
+        return json;
+    }
+
+    private Map<String, Object> saude() {
+        Map<String, Object> json = new LinkedHashMap<>();
+        json.put("status", "ok");
+        json.put("estrutura", triagem.nomeEstrutura());
+        json.put("pacientes", triagem.listarTodos().size());
+        json.put("horario", horario(LocalDateTime.now()));
+        return json;
+    }
+
+    // ---------- Leitura do corpo e da URL ----------
 
     private static Map<String, Object> lerCorpo(HttpExchange troca) throws IOException {
         String texto;
@@ -288,6 +456,20 @@ public final class ApiServidor {
             texto = new String(entrada.readAllBytes(), StandardCharsets.UTF_8);
         }
 
+        return paraObjeto(texto);
+    }
+
+    /** Corpo vazio vale {}: rotas em que o corpo é opcional. */
+    private static Map<String, Object> lerCorpoOpcional(HttpExchange troca) throws IOException {
+        String texto;
+        try (InputStream entrada = troca.getRequestBody()) {
+            texto = new String(entrada.readAllBytes(), StandardCharsets.UTF_8);
+        }
+
+        return texto.isBlank() ? new LinkedHashMap<>() : paraObjeto(texto);
+    }
+
+    private static Map<String, Object> paraObjeto(String texto) {
         if (!(Json.ler(texto) instanceof Map<?, ?> mapa)) {
             throw new IllegalArgumentException("O corpo deve ser um objeto JSON, por exemplo {\"nome\": \"Ana\"}.");
         }
@@ -323,14 +505,14 @@ public final class ApiServidor {
         return Prioridade.ler(valor == null ? null : String.valueOf(valor));
     }
 
-    // ---------- Paciente → JSON ----------
+    // ---------- Paciente e chamada → JSON ----------
 
     /** Posição atual na fila em que o paciente está; null se não está em nenhuma. */
     private Integer posicao(Paciente paciente) {
         int posicao = switch (paciente.getStatus()) {
             case AGUARDANDO_TRIAGEM -> triagem.posicaoNaFilaTriagem(paciente.getCodigo());
             case AGUARDANDO_ATENDIMENTO -> triagem.posicaoNaFila(paciente.getCodigo());
-            case EM_ATENDIMENTO -> -1;
+            case EM_ATENDIMENTO, ATENDIDO -> -1;
         };
 
         return posicao > 0 ? posicao : null;
@@ -374,11 +556,27 @@ public final class ApiServidor {
         json.put("observacao", p.getObservacao());
         json.put("status", p.getStatus().getDescricao());
         json.put("horarioChegada", horario(p.getHorarioChegada()));
+        json.put("horarioChamadaTriagem", horario(p.getHorarioChamadaTriagem()));
         json.put("horarioTriagem", horario(p.getHorarioTriagem()));
         json.put("horarioAtendimento", horario(p.getHorarioAtendimento()));
+        json.put("horarioFinalizacao", horario(p.getHorarioFinalizacao()));
         json.put("tempoEsperaMinutos",
-                p.getStatus() == StatusPaciente.EM_ATENDIMENTO ? p.getTempoEspera().toMinutes() : null);
+                p.getHorarioAtendimento() != null ? p.getTempoEspera().toMinutes() : null);
         json.put("posicao", posicao);
+        return json;
+    }
+
+    private static Map<String, Object> paraJson(Chamada c) {
+        Map<String, Object> json = new LinkedHashMap<>();
+        json.put("id", c.id());
+        json.put("codigo", c.codigo());
+        json.put("nome", c.nome());
+        json.put("tipo", c.tipo().getDescricao());
+        json.put("destino", c.destino());
+        json.put("sala", c.tipo() == Chamada.Tipo.CONSULTA ? c.destino() : null);
+        json.put("prioridade", c.prioridade() == null ? null : c.prioridade().getDescricao());
+        json.put("horario", horario(c.horario()));
+        json.put("rechamada", c.rechamada());
         return json;
     }
 

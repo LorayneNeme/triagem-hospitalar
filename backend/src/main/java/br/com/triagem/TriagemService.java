@@ -1,9 +1,11 @@
 package br.com.triagem;
 
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
@@ -15,8 +17,13 @@ import java.util.function.Supplier;
  * Duas filas, como no site:
  * 1. fila de triagem — FIFO (ArrayDeque), pacientes sem cor na ordem em que chegaram;
  * 2. fila de atendimento — FilaAtendimento, ordenada por cor e depois por ordem de chegada.
+ *
+ * Tudo fica em memória, nas estruturas de dados: nada é gravado em disco ou banco.
  */
 public class TriagemService {
+    /** Quantas chamadas o painel guarda (a TV mostra a última e algumas anteriores). */
+    static final int MAX_CHAMADAS = 20;
+
     private final FilaAtendimento fila;
 
     private final Deque<Paciente> filaTriagem = new ArrayDeque<>();
@@ -26,11 +33,19 @@ public class TriagemService {
 
     private final List<Paciente> atendidos = new ArrayList<>();
 
+    /** Chamadas do painel da TV, da mais antiga para a mais recente. */
+    private final Deque<Chamada> chamadas = new ArrayDeque<>();
+
+    /** Resumo de cada dia encerrado pelo "novo dia", por data. */
+    private final Map<String, Map<String, Object>> historico = new LinkedHashMap<>();
+
     private final Supplier<LocalDateTime> relogio;
 
     private int proximoCodigo = 1;
 
     private long proximaOrdem = 0;
+
+    private long proximaChamada = 1;
 
     /** Spec 4.9: quantas operações a fila de atendimento fez e quanto tempo levaram. */
     private long operacoesFila = 0;
@@ -95,9 +110,17 @@ public class TriagemService {
     /**
      * Tira o primeiro da fila de triagem para ser classificado; null se a fila estiver vazia.
      * O status continua "Aguardando triagem" até classificar(), como no site.
+     * A chamada vai para o painel da TV.
      */
     public Paciente chamarParaTriagem() {
-        return filaTriagem.pollFirst();
+        Paciente paciente = filaTriagem.pollFirst();
+
+        if (paciente != null) {
+            paciente.marcarChamadaTriagem(relogio.get());
+            registrarChamada(paciente, Chamada.Tipo.TRIAGEM, "Triagem");
+        }
+
+        return paciente;
     }
 
     /** Posição na fila de triagem começando em 1, ou -1 se não estiver nela. O(n). */
@@ -150,6 +173,10 @@ public class TriagemService {
         return fila.consultarPrimeiro();
     }
 
+    /**
+     * Tira o primeiro da fila de atendimento (removerPrimeiro) e muda o status para "Em atendimento".
+     * Null se a fila estiver vazia. A chamada vai para o painel da TV, com a sala informada na triagem.
+     */
     public Paciente chamarProximo() {
         long inicio = System.nanoTime();
         Paciente paciente = fila.removerPrimeiro();
@@ -159,9 +186,64 @@ public class TriagemService {
             // Continua no HashMap: a busca e as estatísticas precisam de quem já foi atendido.
             paciente.iniciarAtendimento(relogio.get());
             atendidos.add(paciente);
+
+            String destino = paciente.getSala().isBlank() ? "Consultório" : paciente.getSala();
+            registrarChamada(paciente, Chamada.Tipo.CONSULTA, destino);
         }
 
         return paciente;
+    }
+
+    /**
+     * Encerra a consulta: o status passa para "Atendido".
+     * Continua contando como atendido nas estatísticas (tempo de espera, spec 4.8 e 4.9).
+     *
+     * @throws IllegalArgumentException código inexistente
+     * @throws IllegalStateException    paciente que não está "Em atendimento"
+     */
+    public Paciente finalizarAtendimento(int codigo) {
+        Paciente paciente = pacientesPorCodigo.get(codigo);
+
+        if (paciente == null) {
+            throw new IllegalArgumentException("Paciente " + Paciente.formatarCodigo(codigo) + " não encontrado.");
+        }
+
+        paciente.finalizarAtendimento(relogio.get());
+        return paciente;
+    }
+
+    // ---------- Painel da TV ----------
+
+    private void registrarChamada(Paciente paciente, Chamada.Tipo tipo, String destino) {
+        adicionarChamada(new Chamada(proximaChamada++, paciente.getCodigoFormatado(), paciente.getNome(), tipo,
+                destino, paciente.getPrioridade(), relogio.get(), false));
+    }
+
+    private void adicionarChamada(Chamada chamada) {
+        chamadas.addLast(chamada);
+        while (chamadas.size() > MAX_CHAMADAS) chamadas.removeFirst();
+    }
+
+    /** Última chamada (triagem ou consulta); null se ninguém foi chamado hoje. */
+    public Chamada ultimaChamada() {
+        return chamadas.peekLast();
+    }
+
+    /** Chamadas da mais recente para a mais antiga. */
+    public List<Chamada> listarChamadas() {
+        List<Chamada> lista = new ArrayList<>(chamadas);
+        Collections.reverse(lista);
+        return lista;
+    }
+
+    /** Repete a última chamada no painel (novo id e horário). null se ninguém foi chamado. */
+    public Chamada rechamar() {
+        Chamada ultima = chamadas.peekLast();
+        if (ultima == null) return null;
+
+        Chamada repetida = ultima.repetir(proximaChamada++, relogio.get());
+        adicionarChamada(repetida);
+        return repetida;
     }
 
     /** Encontra pacientes em qualquer etapa, inclusive os já chamados. */
@@ -269,5 +351,169 @@ public class TriagemService {
                 operacoesFila,
                 Duration.ofNanos(nanosFila)
         );
+    }
+
+    /** Quantos pacientes há em cada status, com os 4 sempre presentes. */
+    public Map<StatusPaciente, Integer> contarPorStatus() {
+        Map<StatusPaciente, Integer> contagem = new EnumMap<>(StatusPaciente.class);
+        for (StatusPaciente status : StatusPaciente.values()) contagem.put(status, 0);
+        for (Paciente paciente : pacientesPorCodigo.values()) contagem.merge(paciente.getStatus(), 1, Integer::sum);
+        return contagem;
+    }
+
+    /** Quantos foram chamados para a triagem e ainda não foram classificados. */
+    public int quantidadeEmTriagem() {
+        int quantidade = 0;
+        for (Paciente paciente : pacientesPorCodigo.values()) {
+            if (paciente.getStatus() == StatusPaciente.AGUARDANDO_TRIAGEM && paciente.getHorarioChamadaTriagem() != null
+                    && !filaTriagem.contains(paciente)) {
+                quantidade++;
+            }
+        }
+        return quantidade;
+    }
+
+    public String nomeEstrutura() {
+        return fila.nome();
+    }
+
+    // ---------- Novo dia ----------
+
+    /**
+     * Resultado do "novo dia".
+     *
+     * @param data       dia encerrado ("2026-11-28")
+     * @param arquivados pacientes que saíram (já atendidos)
+     * @param mantidos   pacientes que continuam aguardando triagem ou atendimento
+     * @param resumo     resumo do dia encerrado, já somado ao que havia no histórico para a mesma data
+     */
+    public record NovoDia(String data, List<Paciente> arquivados, int mantidos, Map<String, Object> resumo) {
+    }
+
+    /** Novo dia usando como data o dia do último atendimento (ou hoje, se ninguém foi atendido). */
+    public NovoDia novoDia() {
+        return novoDia(null);
+    }
+
+    /**
+     * Encerra o dia, como o verificarNovoDia() do site:
+     * - quem já foi atendido ("Em atendimento" ou "Atendido") sai das listas; o resumo do dia vai para o histórico;
+     * - quem aguarda triagem ou atendimento continua, no mesmo lugar da fila;
+     * - quem foi chamado para a triagem e não foi classificado volta para a fila de triagem e pode ser chamado de novo;
+     * - o painel da TV fica vazio.
+     * O código dos pacientes continua a sequência: não repete P001.
+     */
+    public NovoDia novoDia(LocalDate data) {
+        List<Paciente> arquivados = new ArrayList<>(atendidos);
+
+        LocalDate dia = data;
+        if (dia == null) {
+            dia = relogio.get().toLocalDate();
+            LocalDateTime ultimo = null;
+            for (Paciente p : arquivados) {
+                if (ultimo == null || p.getHorarioAtendimento().isAfter(ultimo)) ultimo = p.getHorarioAtendimento();
+            }
+            if (ultimo != null) dia = ultimo.toLocalDate();
+        }
+        String chave = dia.toString();
+
+        for (Paciente p : arquivados) pacientesPorCodigo.remove(p.getCodigo());
+        atendidos.clear();
+
+        // Refaz a fila de triagem na ordem de chegada, devolvendo quem tinha sido chamado.
+        filaTriagem.clear();
+        for (Paciente p : pacientesPorCodigo.values()) {
+            if (p.getStatus() != StatusPaciente.AGUARDANDO_TRIAGEM) continue;
+
+            p.marcarChamadaTriagem(null);
+            filaTriagem.addLast(p);
+        }
+
+        chamadas.clear();
+
+        Map<String, Object> resumo = resumoDoDia(chave, arquivados);
+        if (!arquivados.isEmpty()) {
+            Map<String, Object> anterior = historico.get(chave);
+            if (anterior != null) resumo = somarResumos(anterior, resumo);
+            historico.put(chave, resumo);
+        }
+
+        return new NovoDia(chave, arquivados, pacientesPorCodigo.size(), resumo);
+    }
+
+    /** Resumos dos dias encerrados, em ordem de data. */
+    public List<Map<String, Object>> listarHistorico() {
+        List<String> datas = new ArrayList<>(historico.keySet());
+        Collections.sort(datas);
+
+        List<Map<String, Object>> lista = new ArrayList<>();
+        for (String data : datas) lista.add(historico.get(data));
+        return lista;
+    }
+
+    /** Mesmo formato do criarResumoDoDia() do site (total, queixas, idades, riscos), mais especialidades e espera. */
+    private static Map<String, Object> resumoDoDia(String data, List<Paciente> atendidosDoDia) {
+        Map<String, Object> queixas = new LinkedHashMap<>();
+        Map<String, Object> idades = new LinkedHashMap<>();
+        for (String faixa : List.of("0-12", "13-17", "18-29", "30-59", "60+")) idades.put(faixa, 0L);
+        Map<String, Object> riscos = new LinkedHashMap<>();
+        for (Prioridade p : Prioridade.values()) riscos.put(p.getDescricao(), 0L);
+        Map<String, Object> especialidades = new LinkedHashMap<>();
+        long somaEspera = 0;
+
+        for (Paciente p : atendidosDoDia) {
+            String queixa = p.getQueixa().isBlank() ? "Não informado" : p.getQueixa();
+            queixas.merge(queixa, 1L, (a, b) -> (Long) a + (Long) b);
+
+            int idade = p.getIdade();
+            String faixa = idade <= 12 ? "0-12" : idade <= 17 ? "13-17" : idade <= 29 ? "18-29" : idade <= 59 ? "30-59" : "60+";
+            idades.merge(faixa, 1L, (a, b) -> (Long) a + (Long) b);
+
+            if (p.getPrioridade() != null) {
+                riscos.merge(p.getPrioridade().getDescricao(), 1L, (a, b) -> (Long) a + (Long) b);
+            }
+
+            String especialidade = p.getEspecialidade().isBlank() ? "Não informada" : p.getEspecialidade();
+            especialidades.merge(especialidade, 1L, (a, b) -> (Long) a + (Long) b);
+
+            somaEspera += p.getTempoEspera().getSeconds();
+        }
+
+        Map<String, Object> resumo = new LinkedHashMap<>();
+        resumo.put("data", data);
+        resumo.put("total", (long) atendidosDoDia.size());
+        resumo.put("queixas", queixas);
+        resumo.put("idades", idades);
+        resumo.put("riscos", riscos);
+        resumo.put("especialidades", especialidades);
+        resumo.put("somaEsperaSegundos", somaEspera);
+        resumo.put("tempoMedioEsperaSegundos", atendidosDoDia.isEmpty() ? 0L : somaEspera / atendidosDoDia.size());
+        return resumo;
+    }
+
+    /** Dois "novo dia" com a mesma data: soma as contagens em vez de apagar a primeira. */
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> somarResumos(Map<String, Object> a, Map<String, Object> b) {
+        Map<String, Object> soma = new LinkedHashMap<>(a);
+
+        for (Map.Entry<String, Object> item : b.entrySet()) {
+            Object atual = soma.get(item.getKey());
+            Object novo = item.getValue();
+
+            if (atual instanceof Number x && novo instanceof Number y) {
+                soma.put(item.getKey(), x.longValue() + y.longValue());
+            } else if (atual instanceof Map<?, ?> x && novo instanceof Map<?, ?> y) {
+                soma.put(item.getKey(), somarResumos((Map<String, Object>) x, (Map<String, Object>) y));
+            } else {
+                soma.put(item.getKey(), novo);
+            }
+        }
+
+        long total = ((Number) soma.getOrDefault("total", 0L)).longValue();
+        long somaEspera = ((Number) soma.getOrDefault("somaEsperaSegundos", 0L)).longValue();
+        if (soma.containsKey("tempoMedioEsperaSegundos")) {
+            soma.put("tempoMedioEsperaSegundos", total == 0 ? 0L : somaEspera / total);
+        }
+        return soma;
     }
 }

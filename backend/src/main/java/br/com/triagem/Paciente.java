@@ -25,6 +25,7 @@ public class Paciente {
     private final long ordemChegada;
 
     // Triagem
+    private LocalDateTime horarioChamadaTriagem; // chamado no painel, ainda sem cor
     private Prioridade prioridade;
     private String especialidade = "";
     private String sala = "";
@@ -34,6 +35,7 @@ public class Paciente {
     // Atendimento
     private StatusPaciente status = StatusPaciente.AGUARDANDO_TRIAGEM;
     private LocalDateTime horarioAtendimento;
+    private LocalDateTime horarioFinalizacao;
 
     /** Paciente que acabou de chegar na recepção: ainda sem cor. */
     public Paciente(int codigo, String nome, int idade, String telefone, String endereco, String queixa,
@@ -89,9 +91,25 @@ public class Paciente {
         this.horarioAtendimento = horario;
     }
 
+    /** Marca a chamada no painel para a triagem. O status continua "Aguardando triagem" até classificar. */
+    void marcarChamadaTriagem(LocalDateTime horario) {
+        this.horarioChamadaTriagem = horario;
+    }
+
+    /** Fim da consulta ("Atendido"). Só para quem está "Em atendimento". */
+    void finalizarAtendimento(LocalDateTime horario) {
+        if (status != StatusPaciente.EM_ATENDIMENTO) {
+            throw new IllegalStateException("Só dá para finalizar quem está em atendimento ("
+                    + getCodigoFormatado() + " está \"" + status.getDescricao() + "\").");
+        }
+
+        this.status = StatusPaciente.ATENDIDO;
+        this.horarioFinalizacao = horario;
+    }
+
     /** Da chegada na recepção até o início do atendimento (spec 4.8). */
     public Duration getTempoEspera() {
-        if (status != StatusPaciente.EM_ATENDIMENTO) {
+        if (horarioAtendimento == null) {
             throw new IllegalStateException("O paciente " + getCodigoFormatado() + " ainda não foi atendido.");
         }
 
@@ -169,6 +187,16 @@ public class Paciente {
 
     public LocalDateTime getHorarioAtendimento() {
         return horarioAtendimento;
+    }
+
+    /** null enquanto o paciente não foi chamado no painel para a triagem. */
+    public LocalDateTime getHorarioChamadaTriagem() {
+        return horarioChamadaTriagem;
+    }
+
+    /** null enquanto o atendimento não foi finalizado. */
+    public LocalDateTime getHorarioFinalizacao() {
+        return horarioFinalizacao;
     }
 
     @Override

@@ -5,7 +5,7 @@ espera a triagem na ordem de chegada, recebe uma cor e passa para a fila de aten
 pela classificação de risco e, no empate, pela ordem de chegada.
 
 ```
-Recepção ──► Fila de triagem ──► Classificação ──► Fila de atendimento ──► Médico
+Recepção ──► Fila de triagem ──► Classificação ──► Fila de atendimento ──► Médico ──► Fim da consulta
 (sem cor)    FIFO (ArrayDeque)   (cor, sala...)    cor + ordem de chegada
 ```
 
@@ -14,6 +14,10 @@ Recepção ──► Fila de triagem ──► Classificação ──► Fila de
 | Aguardando triagem | cadastrado, ainda sem cor |
 | Aguardando atendimento | classificado, na fila de atendimento |
 | Em atendimento | chamado pelo médico |
+| Atendido | o médico finalizou a consulta (continua contando como atendido nas estatísticas) |
+
+Todos os dados ficam em memória, nas estruturas abaixo. Não há banco de dados: ao parar o
+servidor, as filas recomeçam vazias.
 
 ## Prioridades
 
@@ -92,49 +96,76 @@ Não precisa instalar o Maven: o wrapper baixa sozinho na primeira execução.
 mvnw.cmd test      # Windows
 ```
 
-## API HTTP
+## API HTTP e site
 
-`ApiServidor` expõe o `TriagemService` para o site. Usa o servidor HTTP que já vem no JDK
-(`com.sun.net.httpserver`) e um leitor/escritor de JSON próprio (`Json`): nenhuma dependência.
+`ApiServidor` expõe o `TriagemService` para o site e também serve o próprio site (`html/`, `css/`,
+`js/`) no mesmo endereço. Usa o servidor HTTP que já vem no JDK (`com.sun.net.httpserver`) e um
+leitor/escritor de JSON próprio (`Json`): nenhuma dependência além do JDK (o JUnit é só para os testes).
 
 ```bash
+./mvnw package -DskipTests                      # gera target/triagem-hospitalar.jar
+java -jar target/triagem-hospitalar.jar         # porta 8080, site em http://localhost:8080/
+java -jar target/triagem-hospitalar.jar 9000    # outra porta
+
+# Só com o JDK, sem Maven:
 javac -d out src/main/java/br/com/triagem/*.java
-java -cp out br.com.triagem.ApiServidor          # porta 8080
-java -cp out br.com.triagem.ApiServidor 9000     # outra porta
+java -cp out br.com.triagem.ApiServidor
 ```
+
+| Variável de ambiente | Padrão | Para quê |
+|---|---|---|
+| `PORT` | `8080` | porta (o argumento da linha de comando tem preferência). O servidor escuta em `0.0.0.0` |
+| `SITE_DIR` | `..` (ou `.`), a pasta que tiver `html/index.html` | pasta com `html/`, `css/` e `js/` |
+| `FILA_ESTRUTURA` | `heap` | estrutura da fila de atendimento: `heap` (`PriorityQueue`), `arvore` (`TreeSet`) ou `lista` (`ArrayList` ordenada) |
 
 - Os dados ficam em memória. Ao parar o servidor, tudo é perdido.
 - CORS liberado (`Access-Control-Allow-Origin: *`). O site pode ser aberto de outro endereço, inclusive pelo Live Server.
 - Respostas em JSON UTF-8. Erros vêm como `{"erro": "mensagem"}`.
+
+### Site servido pelo backend
+
+- `/` redireciona (302) para `/html/index.html`.
+- Só as pastas `html/`, `css/` e `js/` são servidas, com o `Content-Type` certo (`text/html`, `text/css`, `text/javascript`, imagens, fontes...).
+  Os caminhos relativos dos HTML (`../css/style.css`, `../js/script.js`) continuam funcionando.
+- Proteção contra *path traversal* (pedir um arquivo fora da pasta com `..`): caminhos com `..`, `\`,
+  `%2e%2e` ou que saiam da pasta (inclusive por link simbólico) dão 404. `/backend/pom.xml` também dá 404.
+- Só `GET` e `HEAD`; outros métodos dão 405.
 
 ### Rotas
 
 | Método | Rota | Corpo | Resposta |
 |---|---|---|---|
 | POST | `/api/pacientes` | `nome`, `idade`, `telefone`, `endereco`, `queixa` | 201 + paciente (`Location: /api/pacientes/P001`) |
-| GET | `/api/pacientes` | — | todos os pacientes, em ordem de cadastro |
+| GET | `/api/pacientes` | — | todos os pacientes do dia, em ordem de cadastro |
 | GET | `/api/pacientes/{codigo}` | — | paciente |
 | GET | `/api/fila-triagem` | — | fila de triagem, em ordem de chegada |
-| POST | `/api/fila-triagem/chamar` | — | primeiro da triagem (sai da fila), ou 204 se vazia |
+| POST | `/api/fila-triagem/chamar` | — | primeiro da triagem (sai da fila e vai para o painel), ou 204 se vazia |
 | POST | `/api/pacientes/{codigo}/classificacao` | `prioridade`, `especialidade`, `sala`, `observacao` | paciente, já na fila de atendimento |
 | GET | `/api/fila-atendimento` | — | fila de atendimento, na ordem de chamada |
 | GET | `/api/fila-atendimento/proximo` | — | próximo, sem tirar da fila, ou 204 se vazia |
-| POST | `/api/fila-atendimento/chamar` | — | paciente chamado ("Em atendimento"), ou 204 se vazia |
+| POST | `/api/fila-atendimento/chamar` | — | paciente chamado ("Em atendimento", vai para o painel), ou 204 se vazia |
+| POST | `/api/pacientes/{codigo}/finalizacao` | — | paciente com status "Atendido" |
 | PUT | `/api/pacientes/{codigo}/prioridade` | `prioridade` | paciente com a nova posição |
-| GET | `/api/estatisticas` | — | totais, quantidade por cor e tempos de espera |
+| GET | `/api/estatisticas` | — | totais, quantidade por cor, tempos de espera e desempenho da fila |
+| GET | `/api/painel` | — | última chamada e as 5 anteriores (a TV consulta a cada ~2 s) |
+| POST | `/api/painel/rechamar` | — | repete a última chamada, ou 204 se ninguém foi chamado |
+| POST | `/api/novo-dia` | opcional: `{"data": "2026-11-28"}` | resumo do dia encerrado |
+| GET | `/api/historico` | — | resumos dos dias encerrados, em ordem de data |
+| GET | `/api/saude` | — | `{"status": "ok", ...}`: usada pelo *health check* da hospedagem |
 
 - `{codigo}` aceita `P001`, `p1` ou `1`.
 - `idade` aceita número ou texto (`30` ou `"30"`), como vem de um `<input>`.
 - `prioridade` aceita o nome da cor (`"Laranja"`, sem diferenciar maiúsculas) ou o nível (`2` ou `"2"`).
+- `especialidade` e `sala` são texto livre, como a enfermagem escolheu nos selects do site.
 
 Códigos de erro:
 
 | Código | Quando |
 |---|---|
-| 400 | JSON inválido, campo obrigatório faltando, idade fora de 0–130, código ou prioridade inválidos |
+| 400 | JSON inválido, campo obrigatório faltando, idade fora de 0–130, código, prioridade ou data inválidos |
 | 404 | paciente ou rota inexistente |
 | 405 | método errado para a rota (ex.: `DELETE /api/pacientes`) |
-| 409 | classificar duas vezes, ou alterar a prioridade de quem não está na fila de atendimento |
+| 409 | classificar duas vezes, alterar a prioridade de quem não está na fila de atendimento, finalizar quem não está "Em atendimento" |
 
 ### Paciente em JSON
 
@@ -148,26 +179,105 @@ Códigos de erro:
   "queixa": "Febre",
   "prioridade": "Laranja",
   "nivelPrioridade": 2,
-  "especialidade": "Clínica geral",
-  "sala": "Sala 2",
+  "especialidade": "Clínico Geral",
+  "sala": "Sala 02",
   "observacao": "",
   "status": "Aguardando atendimento",
   "horarioChegada": "2026-11-09T13:20:00",
+  "horarioChamadaTriagem": "2026-11-09T13:30:00",
   "horarioTriagem": "2026-11-09T13:35:00",
   "horarioAtendimento": null,
+  "horarioFinalizacao": null,
   "tempoEsperaMinutos": null,
   "posicao": 1
 }
 ```
 
 - `prioridade` e `nivelPrioridade` são `null` até a classificação.
-- `tempoEsperaMinutos` é a espera da chegada ao atendimento. Só aparece com o status "Em atendimento".
+- `horarioChamadaTriagem` é quando o paciente foi chamado no painel para a triagem; `null` se ainda não foi.
+- `tempoEsperaMinutos` é a espera da chegada ao atendimento. Aparece com os status "Em atendimento" e "Atendido".
 - `posicao` é a posição na fila em que o paciente está (triagem ou atendimento), começando em 1. É `null` para quem já foi chamado.
+
+### Estatísticas em JSON
+
+```json
+{
+  "total": 3, "aguardandoTriagem": 1, "emTriagem": 0, "aguardandoAtendimento": 1,
+  "atendidos": 1, "emAtendimento": 0, "finalizados": 1,
+  "porCor": { "Vermelho": 0, "Laranja": 1, "Amarelo": 1, "Verde": 0, "Azul": 0 },
+  "tempoMedioEsperaSegundos": 900, "maiorTempoEsperaSegundos": 900,
+  "estrutura": "Heap (PriorityQueue)", "operacoesFila": 3, "tempoExecucaoFilaMs": 0.02,
+  "pacientesPorSegundo": 150000
+}
+```
+
+- `atendidos`: já chamados pelo médico ("Em atendimento" + "Atendido"); é a base do tempo médio e do maior tempo de espera (spec 4.8).
+- `emAtendimento` e `finalizados` separam os dois status. `emTriagem`: chamados para a triagem e ainda sem cor.
+- `estrutura`, `operacoesFila`, `tempoExecucaoFilaMs` e `pacientesPorSegundo`: desempenho da fila de atendimento (spec 4.9).
+
+### Painel da TV
+
+`GET /api/painel`:
+
+```json
+{
+  "ultima": {
+    "id": 2, "codigo": "P001", "nome": "Ana", "tipo": "consulta",
+    "destino": "Sala 02", "sala": "Sala 02", "prioridade": "Laranja",
+    "horario": "2026-11-09T14:05:00", "rechamada": false
+  },
+  "anteriores": [
+    { "id": 1, "codigo": "P001", "nome": "Ana", "tipo": "triagem", "destino": "Triagem",
+      "sala": null, "prioridade": null, "horario": "2026-11-09T13:30:00", "rechamada": false }
+  ],
+  "aguardandoTriagem": 4,
+  "aguardandoAtendimento": 2,
+  "atualizadoEm": "2026-11-09T14:05:02"
+}
+```
+
+- `ultima` é `null` se ninguém foi chamado no dia. `anteriores` traz até 5, da mais recente para a mais antiga.
+- `tipo` é `"triagem"` ou `"consulta"`. Na consulta, `destino` é a sala informada na triagem, ou `"Consultório"` se ficou em branco.
+- `id` cresce a cada chamada, inclusive na rechamada: a TV compara com o último `id` que mostrou para saber se toca o aviso.
+- `POST /api/painel/rechamar` devolve a chamada repetida (mesmo formato, `rechamada: true`).
+
+### Novo dia
+
+`POST /api/novo-dia` faz no servidor o que o `verificarNovoDia()` do site faz no `localStorage`:
+
+- quem já foi atendido ("Em atendimento" ou "Atendido") sai da lista de pacientes;
+- quem aguarda triagem ou atendimento continua, no mesmo lugar da fila;
+- quem foi chamado para a triagem e não foi classificado volta para a fila de triagem, na ordem de chegada;
+- o painel fica vazio. O código continua a sequência (não repete `P001`).
+
+```json
+{
+  "data": "2026-11-28",
+  "arquivados": 2,
+  "codigosArquivados": ["P001", "P002"],
+  "mantidos": 3,
+  "resumo": {
+    "data": "2026-11-28", "total": 2,
+    "queixas": { "Febre": 1, "Não informado": 1 },
+    "idades": { "0-12": 0, "13-17": 0, "18-29": 0, "30-59": 2, "60+": 0 },
+    "riscos": { "Vermelho": 0, "Laranja": 0, "Amarelo": 1, "Verde": 1, "Azul": 0 },
+    "especialidades": { "Clínico Geral": 2 },
+    "somaEsperaSegundos": 1200, "tempoMedioEsperaSegundos": 600
+  }
+}
+```
+
+- Sem corpo, a `data` é o dia do último atendimento (ou hoje, se ninguém foi atendido).
+- `resumo` tem o formato do `criarResumoDoDia()` do site. Dois "novo dia" com a mesma data somam as contagens.
+- `GET /api/historico` devolve a lista desses resumos.
 
 ### Exemplos com `fetch`
 
+Com o site servido pelo próprio backend, a URL base é relativa: `const API = "/api"`.
+Abrindo o site pelo Live Server, use `"http://localhost:8080/api"`.
+
 ```js
-const API = "http://localhost:8080/api";
+const API = "/api";
 
 async function chamarApi(metodo, rota, corpo) {
   const resposta = await fetch(API + rota, {
@@ -191,25 +301,45 @@ console.log(paciente.codigo); // "P001"
 const filaTriagem = await chamarApi("GET", "/fila-triagem");
 const chamado = await chamarApi("POST", "/fila-triagem/chamar");
 await chamarApi("POST", `/pacientes/${chamado.codigo}/classificacao`, {
-  prioridade: "Laranja", especialidade: "Clínica geral", sala: "Sala 2", observacao: "",
+  prioridade: "Laranja", especialidade: "Clínico Geral", sala: "Sala 02", observacao: "",
 });
 
-// Painel da TV e médico
+// Médico
 const filaAtendimento = await chamarApi("GET", "/fila-atendimento");
 const proximo = await chamarApi("GET", "/fila-atendimento/proximo");
 const atendido = await chamarApi("POST", "/fila-atendimento/chamar");
+await chamarApi("POST", `/pacientes/${atendido.codigo}/finalizacao`);
 
-// Alterar prioridade e estatísticas
+// Painel da TV: consulta a cada 2 s e só anuncia quando o id muda
+let ultimoId = null;
+setInterval(async () => {
+  const painel = await chamarApi("GET", "/painel");
+  if (painel.ultima && painel.ultima.id !== ultimoId) {
+    ultimoId = painel.ultima.id;
+    // mostrar painel.ultima.nome, painel.ultima.destino...
+  }
+}, 2000);
+
+// Alterar prioridade, estatísticas e novo dia
 await chamarApi("PUT", "/pacientes/P001/prioridade", { prioridade: "Vermelho" });
 const estatisticas = await chamarApi("GET", "/estatisticas");
-// { total, aguardandoTriagem, aguardandoAtendimento, atendidos,
-//   porCor: { Vermelho, Laranja, Amarelo, Verde, Azul },
-//   tempoMedioEsperaSegundos, maiorTempoEsperaSegundos,
-//   estrutura, operacoesFila, tempoExecucaoFilaMs, pacientesPorSegundo }
+const dia = await chamarApi("POST", "/novo-dia");
 ```
 
-O `js/script.js` do site ainda usa o `localStorage`. Trocar pelas chamadas acima faz a recepção, a
-triagem e o painel da TV enxergarem a mesma fila.
+## Publicação (Docker)
+
+O `Dockerfile` na raiz do repositório compila o backend com Maven (Eclipse Temurin 17) e monta uma
+imagem só com o JRE, o jar e as pastas `html/`, `css/` e `js/` (`SITE_DIR=/app/site`). Funciona em
+qualquer hospedagem com Docker; o host define `PORT`.
+
+```bash
+docker build -t triagem .
+docker run -p 8080:8080 triagem        # http://localhost:8080/
+```
+
+O `render.yaml` na raiz cria no Render um serviço web Docker no plano gratuito, com *health check*
+em `/api/saude` e a fila padrão `heap` (`PriorityQueue`). No plano gratuito o serviço "dorme" depois
+de 15 minutos sem acesso; como os dados ficam só em memória, ao acordar as filas começam vazias.
 
 ## Testes de desempenho
 
@@ -298,9 +428,12 @@ Pontos levantados na revisão do código. Todos resolvidos.
 - [x] **Critério de desempate.** O grupo escolheu a **hora de chegada** (spec 4.3), via `ordemChegada`.
   O site ainda desempata pela hora da triagem; com a API, a ordem passa a vir do backend.
 - [x] **Dados do paciente.** Telefone, endereço, queixa, especialidade, sala, observação e horário da triagem.
-- [x] **Status.** Os três do site: "Aguardando triagem", "Aguardando atendimento", "Em atendimento".
+- [x] **Status.** Os três do site: "Aguardando triagem", "Aguardando atendimento", "Em atendimento",
+  e mais "Atendido", quando o médico finaliza a consulta (`POST /api/pacientes/{codigo}/finalizacao`).
 - [x] **Código do paciente.** Gerado pelo backend em sequência (`P001`, `P002`...), sem repetição.
-- [x] **Ligar os dois.** API HTTP pronta e testada (seção "API HTTP"). Falta só trocar o
+- [x] **Painel da TV e novo dia no backend.** `GET /api/painel`, `POST /api/painel/rechamar` e `POST /api/novo-dia`.
+- [x] **Site e API no mesmo servidor.** O `ApiServidor` serve `html/`, `css/` e `js/`; `Dockerfile` e `render.yaml` na raiz.
+- [x] **Ligar os dois.** API HTTP pronta e testada (seção "API HTTP e site"). Falta só trocar o
   `localStorage` do `script.js` pelas chamadas `fetch`. Isso fica com quem cuida do site.
 
 ## Testes manuais (2026-11-09)
@@ -332,7 +465,7 @@ Legenda: ✅ passou · ❌ bug · ⚠️ ponto de atenção (não quebra, mas va
 
 | # | Sev. | Achado | Como reproduzir |
 |---|---|---|---|
-| A1 | ❌ média | **Paciente chamado para a triagem fica "no limbo".** `chamarParaTriagem()` tira o paciente da fila, mas o status continua "Aguardando triagem". Não existe um estado "Em triagem". O paciente some de `GET /fila-triagem` e só aparece em `GET /pacientes`. Se a tela recarregar antes da classificação, ninguém mais o vê. As estatísticas deixam de bater com a fila: `aguardandoTriagem` dava 208, a fila tinha 207. | `POST /fila-triagem/chamar` e depois compare `GET /fila-triagem` com `GET /estatisticas`. |
+| A1 | ❌ média | **Paciente chamado para a triagem fica "no limbo".** `chamarParaTriagem()` tira o paciente da fila, mas o status continua "Aguardando triagem". Não existe um estado "Em triagem". O paciente some de `GET /fila-triagem` e só aparece em `GET /pacientes`. Se a tela recarregar antes da classificação, ninguém mais o vê. As estatísticas deixam de bater com a fila: `aguardandoTriagem` dava 208, a fila tinha 207. | `POST /fila-triagem/chamar` e depois compare `GET /fila-triagem` com `GET /estatisticas`. **Atenuado:** o paciente agora tem `horarioChamadaTriagem`, as estatísticas mostram `emTriagem` e o "novo dia" devolve quem não foi classificado para a fila de triagem. |
 | A2 | ❌ baixa | **JSON muito aninhado derruba a conexão sem resposta.** O leitor é recursivo. Com cerca de 2.000 níveis, lança `StackOverflowError`. Como isso é um `Error`, não cai no `catch (RuntimeException)`. O servidor continua no ar, mas o cliente recebe "conexão fechada" em vez de 400. Com 1.000 níveis ainda responde 400. | `POST /pacientes` com `"[".repeat(2000) + "]".repeat(2000)`. |
 | A3 | ❌ baixa | **Campos de texto aceitam qualquer tipo.** `{"nome": {"a": 1}}` vira o nome `"{a=1}"` (o `toString()` do `Map`). `{"nome": 123}` vira `"123"`. O certo seria 400. | `POST /pacientes` com `{"nome":{"a":1},"idade":1}`. |
 | A4 | ⚠️ | **Sem limite de tamanho do corpo.** Um nome de 5 MB foi aceito e ficou na memória. Para uso local, não é grave. | `POST /pacientes` com nome de 5.000.000 caracteres. |

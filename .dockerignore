@@ -1,0 +1,20 @@
+# Só entram na imagem: backend/pom.xml, backend/src, html, css e js.
+.git
+.gitignore
+.gitattributes
+.superpowers
+.claude
+.vscode
+.idea
+docs
+**/*.md
+backend/target
+backend/resultados
+backend/.mvn
+backend/mvnw
+backend/mvnw.cmd
+**/node_modules
+**/.DS_Store
+**/Thumbs.db
+.env
+.env.*
