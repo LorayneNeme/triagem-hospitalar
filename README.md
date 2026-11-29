@@ -76,7 +76,7 @@ java -jar target/triagem-hospitalar.jar
 Depois abra `http://localhost:8080/`. Em outro computador da mesma rede, use o IP da máquina no lugar
 de `localhost`. Os dados ficam só em memória: ao parar o servidor, tudo é perdido.
 
-**Versão online:** *(link do Render será colocado aqui)*.
+**Versão online:** <https://triagem-hospitalar-ti0h.onrender.com> (plano gratuito do Render: a primeira abertura depois de 15 min parado leva cerca de 1 min).
 
 ## ☕ Backend em Java
 
