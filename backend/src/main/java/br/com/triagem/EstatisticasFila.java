@@ -13,6 +13,9 @@ import java.util.Map;
  * @param porCor                pacientes classificados de cada cor (aguardando + atendidos), com as 5 cores sempre presentes
  * @param tempoMedioEspera      média dos atendidos, da chegada ao atendimento; Duration.ZERO se ninguém foi atendido
  * @param maiorTempoEspera      maior espera entre os atendidos; Duration.ZERO se ninguém foi atendido
+ * @param estrutura             nome da estrutura da fila de atendimento (heap, árvore ou lista)
+ * @param operacoesFila         inserções e remoções feitas na fila de atendimento desde o início
+ * @param tempoExecucaoFila     tempo de CPU gasto nessas operações (medido com System.nanoTime)
  */
 public record EstatisticasFila(
         int total,
@@ -21,5 +24,14 @@ public record EstatisticasFila(
         int atendidos,
         Map<Prioridade, Integer> porCor,
         Duration tempoMedioEspera,
-        Duration maiorTempoEspera) {
+        Duration maiorTempoEspera,
+        String estrutura,
+        long operacoesFila,
+        Duration tempoExecucaoFila) {
+
+    /** Pacientes que a estrutura processa por segundo (operações / tempo de execução); 0 sem medição. */
+    public double pacientesPorSegundo() {
+        long nanos = tempoExecucaoFila.toNanos();
+        return nanos == 0 ? 0 : operacoesFila / (nanos / 1e9);
+    }
 }

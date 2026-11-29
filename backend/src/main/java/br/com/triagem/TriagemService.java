@@ -32,6 +32,11 @@ public class TriagemService {
 
     private long proximaOrdem = 0;
 
+    /** Spec 4.9: quantas operações a fila de atendimento fez e quanto tempo levaram. */
+    private long operacoesFila = 0;
+
+    private long nanosFila = 0;
+
     public TriagemService() {
         this(LocalDateTime::now);
     }
@@ -132,7 +137,10 @@ public class TriagemService {
 
         paciente.classificar(prioridade, especialidade, sala, observacao, relogio.get());
         filaTriagem.remove(paciente); // O(n); não faz nada se já tinha sido chamado
+
+        long inicio = System.nanoTime();
         fila.inserir(paciente);
+        contarOperacoes(1, inicio);
         return paciente;
     }
 
@@ -143,9 +151,11 @@ public class TriagemService {
     }
 
     public Paciente chamarProximo() {
+        long inicio = System.nanoTime();
         Paciente paciente = fila.removerPrimeiro();
 
         if (paciente != null) {
+            contarOperacoes(1, inicio);
             // Continua no HashMap: a busca e as estatísticas precisam de quem já foi atendido.
             paciente.iniciarAtendimento(relogio.get());
             atendidos.add(paciente);
@@ -186,11 +196,18 @@ public class TriagemService {
 
         // Remover ANTES de mudar a prioridade: com o paciente ainda dentro do TreeSet
         // ou da lista ordenada, a mudança deixaria a estrutura fora de ordem.
+        long inicio = System.nanoTime();
         fila.remover(paciente);
         paciente.setPrioridade(prioridade);
         fila.inserir(paciente);
+        contarOperacoes(2, inicio);
 
         return true;
+    }
+
+    private void contarOperacoes(int quantidade, long inicioNanos) {
+        nanosFila += System.nanoTime() - inicioNanos;
+        operacoesFila += quantidade;
     }
 
     public List<Paciente> listarTodos() {
@@ -247,7 +264,10 @@ public class TriagemService {
                 atendidos.size(),
                 porCor,
                 media,
-                maior
+                maior,
+                fila.nome(),
+                operacoesFila,
+                Duration.ofNanos(nanosFila)
         );
     }
 }

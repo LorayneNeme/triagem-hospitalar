@@ -273,6 +273,10 @@ public final class ApiServidor {
         json.put("porCor", porCor);
         json.put("tempoMedioEsperaSegundos", e.tempoMedioEspera().getSeconds());
         json.put("maiorTempoEsperaSegundos", e.maiorTempoEspera().getSeconds());
+        json.put("estrutura", e.estrutura());
+        json.put("operacoesFila", e.operacoesFila());
+        json.put("tempoExecucaoFilaMs", e.tempoExecucaoFila().toNanos() / 1e6);
+        json.put("pacientesPorSegundo", Math.round(e.pacientesPorSegundo()));
         return json;
     }
 

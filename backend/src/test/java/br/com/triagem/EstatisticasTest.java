@@ -7,6 +7,7 @@ import java.time.LocalDateTime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class EstatisticasTest {
 
@@ -25,6 +26,37 @@ class EstatisticasTest {
         assertEquals(Duration.ZERO, e.maiorTempoEspera());
         assertEquals(5, e.porCor().size());
         assertEquals(0, e.porCor().get(Prioridade.VERMELHO));
+        assertEquals("Heap (PriorityQueue)", e.estrutura());
+        assertEquals(0, e.operacoesFila());
+        assertEquals(Duration.ZERO, e.tempoExecucaoFila());
+        assertEquals(0.0, e.pacientesPorSegundo());
+    }
+
+    @Test
+    void contaOperacoesDaFilaParaPacientesPorSegundo() {
+        // Spec 4.9: classificar = 1 inserção, chamar = 1 remoção, alterar = remoção + inserção.
+        TriagemService s = new TriagemService(new FilaArvore(), LocalDateTime::now);
+        int a = s.cadastrarPaciente("A", 30).getCodigo();
+        int b = s.cadastrarPaciente("B", 30).getCodigo();
+        s.classificar(a, 3);
+        s.classificar(b, 4);
+        s.alterarPrioridade(b, 1);
+        s.chamarProximo();
+        s.chamarProximo();
+        s.chamarProximo(); // fila vazia: não conta
+
+        EstatisticasFila e = s.gerarEstatisticas();
+        assertEquals("Árvore (TreeSet)", e.estrutura());
+        assertEquals(6, e.operacoesFila());
+        assertTrue(e.tempoExecucaoFila().toNanos() >= 0);
+        assertTrue(e.pacientesPorSegundo() >= 0);
+    }
+
+    @Test
+    void pacientesPorSegundoDivideOperacoesPeloTempo() {
+        EstatisticasFila e = new EstatisticasFila(0, 0, 0, 0, java.util.Map.of(), Duration.ZERO, Duration.ZERO,
+                "Heap (PriorityQueue)", 500, Duration.ofMillis(250));
+        assertEquals(2_000.0, e.pacientesPorSegundo(), 1e-9);
     }
 
     @Test

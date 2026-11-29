@@ -48,6 +48,20 @@ abstract class FilaAtendimentoContratoTest {
     }
 
     @Test
+    void buscarPorCodigoAchaQualquerPosicaoESemRemover() {
+        FilaAtendimento f = criarFila();
+        Paciente azul = paciente(7, Prioridade.AZUL);
+        f.inserir(paciente(1, Prioridade.VERDE));
+        f.inserir(azul);
+        f.inserir(paciente(3, Prioridade.VERMELHO));
+
+        assertSame(azul, f.buscarPorCodigo(7));
+        assertEquals(3, f.buscarPorCodigo(3).getCodigo());
+        assertNull(f.buscarPorCodigo(99));
+        assertEquals(3, f.tamanho());
+    }
+
+    @Test
     void listarEmOrdemNaoAlteraAFila() {
         FilaAtendimento f = criarFila();
         f.inserir(paciente(1, Prioridade.VERDE));

@@ -32,6 +32,14 @@ public class FilaHeap implements FilaAtendimento {
     }
 
     @Override
+    public Paciente buscarPorCodigo(int codigo) {
+        for (Paciente paciente : fila) {
+            if (paciente.getCodigo() == codigo) return paciente;
+        }
+        return null;
+    }
+
+    @Override
     public int tamanho() {
         return fila.size();
     }

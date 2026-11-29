@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Scanner;
 
@@ -30,6 +31,7 @@ public class Main {
                     case 7 -> alterarPrioridade();
                     case 8 -> listarFila();
                     case 9 -> mostrarEstatisticas();
+                    case 10 -> testeDeDesempenho();
                     case 0 -> System.out.println("Sistema encerrado.");
                     default -> System.out.println("Opção inválida.");
                 }
@@ -56,6 +58,7 @@ public class Main {
         System.out.println("7 - Alterar prioridade");
         System.out.println("8 - Consultar fila de atendimento");
         System.out.println("9 - Estatísticas");
+        System.out.println("10 - Teste de desempenho das estruturas");
         System.out.println("0 - Sair");
     }
 
@@ -221,6 +224,39 @@ public class Main {
 
         System.out.println("Tempo médio de espera: " + formatarMinutos(estatisticas.tempoMedioEspera()));
         System.out.println("Maior tempo de espera: " + formatarMinutos(estatisticas.maiorTempoEspera()));
+
+        System.out.println("--- Desempenho da fila (" + estatisticas.estrutura() + ") ---");
+        System.out.println("Operações na fila (inserções e remoções): " + estatisticas.operacoesFila());
+        System.out.printf(Locale.forLanguageTag("pt-BR"), "Tempo de execução: %.3f ms%n",
+                estatisticas.tempoExecucaoFila().toNanos() / 1e6);
+        System.out.printf(Locale.forLanguageTag("pt-BR"), "Pacientes processados por segundo: %,.0f%n",
+                estatisticas.pacientesPorSegundo());
+    }
+
+    /** Spec 4.9 e 6: mede as três estruturas com n pacientes gerados, sem mexer nos pacientes do sistema. */
+    private static void testeDeDesempenho() {
+        int n = lerInteiro("Quantidade de pacientes (100 a 1000000): ");
+        if (n < 100 || n > 1_000_000) {
+            throw new IllegalArgumentException("Escolha entre 100 e 1000000 pacientes.");
+        }
+
+        Locale ptBr = Locale.forLanguageTag("pt-BR");
+        System.out.println("--- TESTE DE DESEMPENHO (" + n + " pacientes, cenário equilibrado) ---");
+        System.out.printf("%-28s %12s %12s %12s %16s %14s%n",
+                "Estrutura", "Inserção ms", "Remoção ms", "Ciclo ms", "Pacientes/s", "Alteração µs");
+
+        for (FilaAtendimento fila : new FilaAtendimento[]{new FilaHeap(), new FilaArvore(), new FilaListaOrdenada()}) {
+            if (fila instanceof FilaListaOrdenada && n > 100_000) {
+                System.out.printf("%-28s   pulado: acima de 100.000 a lista leva minutos (O(n²))%n", fila.nome());
+                continue;
+            }
+
+            Benchmark.Resultado r = Benchmark.medir(fila, Cenario.EQUILIBRADO, n, 42L);
+            System.out.printf(ptBr, "%-28s %12.2f %12.2f %12.2f %,16.0f %14.3f%n", r.estrutura(), r.insercaoMs(),
+                    r.remocaoMs(), r.cicloMs(), r.pacientesPorSegundo(), r.alteracaoUsPorOp());
+        }
+
+        System.out.println("Medição única, sem aquecimento. Para os números do relatório use a classe Benchmark.");
     }
 
     /** Spec 4.8: chegada, início do atendimento e tempo de espera. */

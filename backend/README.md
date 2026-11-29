@@ -48,7 +48,12 @@ O código do paciente é gerado no cadastro: `P001`, `P002`... A busca aceita `P
 | Chamar próximo | O(log n) | O(log n) | O(1) |
 | Alterar prioridade (remover + reinserir) | O(n) | O(log n) | O(n) |
 | Listar a fila em ordem | O(n log n) | O(n) | O(n) |
-| Buscar por código (`LinkedHashMap`) | O(1) | O(1) | O(1) |
+| Buscar por código percorrendo a fila (`buscarPorCodigo`) | O(n) | O(n) | O(n) |
+| Buscar por código no `LinkedHashMap` (usado pelo sistema) | O(1) | O(1) | O(1) |
+
+As três filas são ordenadas por prioridade, não por código. Por isso achar um paciente pelo código
+dentro delas é O(n). O sistema usa um `LinkedHashMap` ao lado da fila, e o benchmark mede as duas
+buscas para mostrar a diferença (spec 4.7).
 
 Na lista ordenada, o próximo paciente fica no **fim** do `ArrayList`, então chamá-lo é um
 `remove(size - 1)` sem deslocar nada. O custo O(n) fica na inserção: um paciente novo de uma cor que
@@ -65,7 +70,8 @@ já está na fila entra perto do início da lista e desloca todos os outros. Iss
 6. Buscar paciente pelo código. Mostra a etapa, a posição na fila ou os horários.
 7. Alterar prioridade. Mostra a prioridade atual, depois "anterior → nova" e a nova posição (spec 4.5).
 8. Ver a fila de atendimento em ordem.
-9. Estatísticas: total, aguardando triagem, aguardando atendimento, atendidos, quantidade por cor, tempo médio e maior tempo de espera.
+9. Estatísticas: total, aguardando triagem, aguardando atendimento, atendidos, quantidade por cor, tempo médio e maior tempo de espera. Mostra também o desempenho da fila (spec 4.9): operações feitas, tempo de execução e pacientes processados por segundo.
+10. Teste de desempenho: gera n pacientes (100 a 1.000.000) e mede as três estruturas na hora, sem mexer nos pacientes do sistema. Mostra inserção, remoção, ciclo, pacientes por segundo e alteração.
 0. Sair.
 
 ## Como executar o menu
@@ -198,7 +204,8 @@ await chamarApi("PUT", "/pacientes/P001/prioridade", { prioridade: "Vermelho" })
 const estatisticas = await chamarApi("GET", "/estatisticas");
 // { total, aguardandoTriagem, aguardandoAtendimento, atendidos,
 //   porCor: { Vermelho, Laranja, Amarelo, Verde, Azul },
-//   tempoMedioEsperaSegundos, maiorTempoEsperaSegundos }
+//   tempoMedioEsperaSegundos, maiorTempoEsperaSegundos,
+//   estrutura, operacoesFila, tempoExecucaoFilaMs, pacientesPorSegundo }
 ```
 
 O `js/script.js` do site ainda usa o `localStorage`. Trocar pelas chamadas acima faz a recepção, a
@@ -246,6 +253,12 @@ Pronto para abrir no Excel em português: UTF-8 com BOM, `;` como separador e v�
 | `pacientes_por_segundo` | n ÷ ciclo: quantos pacientes a estrutura recebe e chama por segundo |
 | `alteracoes` | quantas alterações de prioridade foram medidas: min(1.000, n) |
 | `alteracao_us_por_op` | custo médio de UMA alteração (remover, mudar a cor, reinserir), em µs |
+| `buscas` | quantas buscas por código foram medidas: min(200, n) |
+| `busca_fila_us_por_op` | uma busca por código percorrendo a fila (O(n)), em µs |
+| `busca_hashmap_ns` | a mesma busca no `HashMap` (O(1)), em ns |
+
+Uma cópia do CSV da última execução, os gráficos e as tabelas ficam em
+[`docs/desempenho`](../docs/desempenho).
 
 "Pacientes por segundo" usa só inserção e remoção, que são feitas n vezes. A alteração de prioridade
 é feita um número fixo de vezes, por isso aparece à parte, como custo por operação.

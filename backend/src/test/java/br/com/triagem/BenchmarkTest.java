@@ -29,6 +29,9 @@ class BenchmarkTest {
         assertEquals("Heap (PriorityQueue)", r.estrutura());
         assertTrue(r.insercaoMs() >= 0 && r.remocaoMs() >= 0 && r.alteracaoUsPorOp() >= 0 && r.consultaNs() >= 0);
         assertTrue(r.pacientesPorSegundo() > 0);
+        assertEquals(200, r.buscas());
+        assertTrue(r.buscaFilaUsPorOp() >= 0 && r.buscaHashMapNs() >= 0);
+        assertEquals(50, Benchmark.medir(new FilaHeap(), Cenario.EQUILIBRADO, 50, 42L).buscas());
     }
 
     @Test
@@ -70,7 +73,7 @@ class BenchmarkTest {
     void csvAbreNoExcelEmPortugues(@TempDir Path pasta) throws Exception {
         // Pendência 6: BOM UTF-8, ';' como separador e vírgula decimal.
         Benchmark.Resultado r = new Benchmark.Resultado("Árvore (TreeSet)", Cenario.MAIORIA_AZUL, 1000,
-                1.5, 12.25, 2.25, 3.75, 266666.7, 1000, 0.5);
+                1.5, 12.25, 2.25, 3.75, 266666.7, 1000, 0.5, 200, 3.25, 41.5);
         Path arquivo = pasta.resolve("sub").resolve("b.csv");
 
         Benchmark.gravarCsv(arquivo, List.of(r));
@@ -79,9 +82,9 @@ class BenchmarkTest {
         assertArrayEquals(new byte[]{(byte) 0xEF, (byte) 0xBB, (byte) 0xBF}, Arrays.copyOf(bytes, 3));
         List<String> linhas = Files.readAllLines(arquivo, StandardCharsets.UTF_8);
         assertEquals("﻿estrutura;cenario;n;insercao_ms;consulta_ns;remocao_ms;ciclo_ms;pacientes_por_segundo;"
-                + "alteracoes;alteracao_us_por_op", linhas.get(0));
-        assertEquals("Árvore (TreeSet);MAIORIA_AZUL;1000;1,5000;12,25;2,2500;3,7500;266666,7;1000;0,5000",
-                linhas.get(1));
+                + "alteracoes;alteracao_us_por_op;buscas;busca_fila_us_por_op;busca_hashmap_ns", linhas.get(0));
+        assertEquals("Árvore (TreeSet);MAIORIA_AZUL;1000;1,5000;12,25;2,2500;3,7500;266666,7;1000;0,5000;"
+                + "200;3,2500;41,50", linhas.get(1));
     }
 
     @Test
