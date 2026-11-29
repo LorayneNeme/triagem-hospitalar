@@ -3431,3 +3431,84 @@ if (
     );
 
 }
+
+
+// DADOS DE EXEMPLO (demonstração)
+// Os dados ficam só na memória do servidor: este botão recria pacientes de teste
+// em 1 clique, usando as mesmas rotas da recepção e da triagem.
+
+const PACIENTES_EXEMPLO = [
+    { nome: "Ana Souza", idade: 34, queixa: "Dor no peito e falta de ar", cor: "Laranja", esp: "Cardiologia" },
+    { nome: "Bruno Lima", idade: 8, queixa: "Febre alta há dois dias", cor: "Amarelo", esp: "Pediatria" },
+    { nome: "Carla Mendes", idade: 52, queixa: "Convulsão em casa", cor: "Vermelho", esp: "Clínico Geral" },
+    { nome: "Diego Rocha", idade: 27, queixa: "Fratura no braço após queda", cor: "Amarelo", esp: "Ortopedia" },
+    { nome: "Elisa Martins", idade: 41, queixa: "Dor de dente", cor: "Verde", esp: "Odontologia" },
+    { nome: "Fábio Alves", idade: 80, queixa: "Tosse persistente", cor: "Amarelo", esp: "Clínico Geral" },
+    { nome: "Gabriela Nunes", idade: 23, queixa: "Renovação de receita", cor: "Azul", esp: "Clínico Geral" },
+    { nome: "Henrique Dias", idade: 60, queixa: "Dor de cabeça forte", cor: null },
+    { nome: "Isabela Costa", idade: 30, queixa: "Dor de garganta", cor: null },
+    { nome: "João Pereira", idade: 45, queixa: "Corte na mão", cor: null }
+];
+
+async function carregarExemplos(botao) {
+
+    if (!confirm("Criar " + PACIENTES_EXEMPLO.length + " pacientes de teste?")) {
+
+        return;
+
+    }
+
+    await comBotao(botao, async function () {
+
+        try {
+
+            for (const ex of PACIENTES_EXEMPLO) {
+
+                const paciente = await api("/pacientes", {
+                    metodo: "POST",
+                    corpo: {
+                        nome: ex.nome + " (exemplo)",
+                        idade: ex.idade,
+                        telefone: "(31) 90000-0000",
+                        endereco: "Endereço de teste",
+                        queixa: ex.queixa
+                    }
+                });
+
+                if (ex.cor) {
+
+                    await api("/pacientes/" + encodeURIComponent(paciente.codigo) + "/classificacao", {
+                        metodo: "POST",
+                        corpo: { prioridade: ex.cor, especialidade: ex.esp, sala: "Consultório 1", observacao: "" }
+                    });
+
+                }
+
+            }
+
+            // O mais grave já entra em atendimento, para o painel da TV ter uma chamada
+            await api("/fila-atendimento/chamar", { metodo: "POST" });
+
+        } catch (erro) {
+
+            alert(mensagemErro("criar os exemplos", erro));
+
+        }
+
+        await carregarDashboard();
+
+    });
+
+}
+
+document.addEventListener("DOMContentLoaded", function () {
+
+    const botao = document.getElementById("btnExemplos");
+
+    if (botao) {
+
+        botao.addEventListener("click", function () { carregarExemplos(botao); });
+
+    }
+
+});

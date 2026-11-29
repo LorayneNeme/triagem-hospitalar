@@ -2669,3 +2669,20 @@ textarea.form-control {
 .sugestao-texto { margin: 0; }
 .sugestao-detalhe, .sugestao-aviso { margin: 0; font-size: .82rem; opacity: .75; }
 .sugestao-triagem .btn { justify-self: start; }
+
+/* Botão de dados de exemplo (dashboard) */
+.btn-exemplos {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 14px;
+    border: 1px solid currentColor;
+    border-radius: 8px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 0.9rem;
+    cursor: pointer;
+}
+.btn-exemplos:hover { opacity: 0.8; }
+.btn-exemplos:disabled { opacity: 0.5; cursor: wait; }
