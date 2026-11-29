@@ -96,6 +96,22 @@ mvnw.cmd test      # Windows
 
 📖 Rotas da API, testes de desempenho e bugs encontrados: [**README do backend**](backend/README.md).
 
+## 📊 Desempenho
+
+De 100 a 1.000.000 de pacientes, em 5 cenários, com a mediana de 5 execuções:
+
+| Operação | Mais rápida | Com 1 milhão de pacientes |
+|---|---|---|
+| Inserir todos | Heap (`PriorityQueue`) | 146 ms contra 889 ms da árvore |
+| Chamar todos | Lista ordenada (até 100 mil) | árvore 249 ms, heap 1.684 ms |
+| Ciclo completo | Árvore (`TreeSet`), a partir de 10 mil e nos 5 cenários | 1.139 ms contra 1.830 ms do heap |
+| Alterar prioridade | Árvore (`TreeSet`) | 6,7 µs contra 406 µs do heap |
+| Buscar por código | `LinkedHashMap` | 256 ns contra 8,2 ms percorrendo o heap |
+
+![Ciclo completo](docs/desempenho/1_ciclo_completo.png)
+
+Tabelas completas, os outros gráficos e o CSV: [`docs/desempenho`](docs/desempenho/tabelas.md).
+
 ## 📁 Estrutura
 
 ```
@@ -103,6 +119,7 @@ triagem-hospitalar/
 ├── html/          telas do site
 ├── css/           estilos
 ├── js/            lógica do site (localStorage)
+├── docs/desempenho/  gráficos, tabelas e CSV do benchmark
 └── backend/
     ├── src/main/java/br/com/triagem/   filas, serviço, menu, API e benchmark
     └── src/test/java/br/com/triagem/   testes JUnit
