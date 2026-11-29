@@ -579,6 +579,8 @@ async function verificarNovoDia(pacientes) {
 
     await api("/novo-dia", { metodo: "POST" });
 
+    historicoGuardado = null;
+
     return true;
 
 }
@@ -1877,6 +1879,9 @@ async function finalizarAtendimento(botao) {
 
 }
 
+// O histórico só muda no novo dia: busca uma vez e guarda.
+let historicoGuardado = null;
+
 async function carregarDashboard() {
 
     let estatisticas;
@@ -1890,7 +1895,7 @@ async function carregarDashboard() {
             api("/estatisticas"),
             api("/pacientes"),
             api("/fila-atendimento"),
-            api("/historico")
+            historicoGuardado ? Promise.resolve(historicoGuardado) : api("/historico")
         ]);
 
         estatisticas = respostas[0];
@@ -1900,6 +1905,8 @@ async function carregarDashboard() {
         filaAtendimento = respostas[2] || [];
 
         historico = respostas[3] || [];
+
+        historicoGuardado = historico;
 
         if (await verificarNovoDia(pacientes)) {
 
