@@ -2725,15 +2725,39 @@ textarea.form-control {
     vertical-align: middle;
 }
 .dashboard-patient-info .badge.text-bg-info { color: #062c3a; }
-.grupo-especialidade + .grupo-especialidade { margin-top: 18px; }
+.grupo-especialidade {
+    border: 1px solid var(--borda, #e3e7ee);
+    border-radius: 14px;
+    padding: 12px;
+    background: rgba(15, 32, 56, 0.025);
+}
+.grupo-especialidade + .grupo-especialidade { margin-top: 16px; }
+.grupo-especialidade .dashboard-patient:last-child { margin-bottom: 0; }
 .grupo-especialidade-titulo {
     display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    font-size: 15px;
-    font-weight: 700;
-    margin: 0 0 8px;
-    padding-bottom: 6px;
-    border-bottom: 1px solid var(--borda, #e3e7ee);
+    align-items: center;
+    gap: 10px;
+    margin: 0 2px 10px;
 }
-.grupo-especialidade-titulo span { font-size: 13px; font-weight: 500; color: var(--tinta-3); }
+.grupo-especialidade-titulo strong { font-size: 15px; }
+.grupo-sala {
+    background: #0f2038;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+    border-radius: 999px;
+    padding: 3px 10px;
+}
+.grupo-contagem {
+    margin-left: auto;
+    font-size: 12px;
+    color: var(--tinta-3);
+    background: #fff;
+    border: 1px solid var(--borda, #e3e7ee);
+    border-radius: 999px;
+    padding: 2px 10px;
+}
+.outras-queixas { margin-top: 10px; font-size: 13px; }
+.outras-queixas summary { cursor: pointer; color: var(--tinta-3); font-weight: 600; }
+.outras-queixas ul { list-style: none; padding: 6px 0 0; margin: 0; }
+.outras-queixas li { display: flex; justify-content: space-between; padding: 4px 0; border-bottom: 1px dashed var(--borda, #e3e7ee); }

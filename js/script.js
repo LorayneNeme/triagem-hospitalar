@@ -2112,13 +2112,18 @@ function desenharFilaAtendimento(fila) {
     listaAtendimento.innerHTML = ordemGrupos.map(function (esp) {
         const doGrupo = grupos[esp];
         return `<div class="grupo-especialidade">
-                    <h3 class="grupo-especialidade-titulo">${escaparHTML(esp)} · ${SALA_POR_ESPECIALIDADE[esp]}
-                        <span>${doGrupo.length} aguardando</span></h3>
+                    <div class="grupo-especialidade-titulo">
+                        <span class="grupo-sala">${SALA_POR_ESPECIALIDADE[esp]}</span>
+                        <strong>${escaparHTML(esp)}</strong>
+                        <span class="grupo-contagem">${doGrupo.length} ${doGrupo.length === 1 ? "aguardando" : "aguardando"}</span>
+                    </div>
                     ${desenharPacientesAtendimento(doGrupo)}
                 </div>`;
     }).join("");
 
 }
+
+const SALAS_COM_ESPECIALIDADE = new Set(["Clínico Geral", "Pediatria", "Odontologia", "Ortopedia", "Cardiologia", "Ginecologia"]);
 
 function desenharPacientesAtendimento(fila) {
 
@@ -2137,7 +2142,7 @@ function desenharPacientesAtendimento(fila) {
                 // Vermelho e Laranja também podem ser chamados pela sala de Emergência
                 const local = (paciente.prioridade === "Vermelho" || paciente.prioridade === "Laranja")
                     ? "Também na Emergência"
-                    : (paciente.especialidade || "Não informado");
+                    : (paciente.especialidade === "Clínico Geral" || SALAS_COM_ESPECIALIDADE.has(paciente.especialidade) ? "" : paciente.especialidade || "");
 
                 // Regra 1: passou do tempo máximo da cor (Manchester). Só avisa; a ordem não muda.
                 const reavaliar = paciente.atrasado
@@ -2524,6 +2529,26 @@ function desenharGraficosHtml(estatisticas, resumoHoje) {
             texto: "As queixas mais comuns do dia aparecem aqui depois dos primeiros cadastros."
         }
     });
+
+    // "Outras" clicável: lista as queixas agrupadas
+    const graficoQueixas = document.getElementById("graficoQueixas");
+    const anterior = graficoQueixas && graficoQueixas.querySelector(".outras-queixas");
+    const estavaAberto = anterior ? anterior.open : false;
+    if (anterior) anterior.remove();
+    if (graficoQueixas && queixas.length > 5) {
+        const detalhes = criarElemento("details", "outras-queixas");
+        detalhes.appendChild(criarElemento("summary", "", "Ver as outras " + (queixas.length - 4) + " queixas"));
+        const lista = criarElemento("ul", "");
+        queixas.slice(4).forEach(function (item) {
+            const li = criarElemento("li", "");
+            li.appendChild(criarElemento("span", "", item[0]));
+            li.appendChild(criarElemento("strong", "", String(item[1])));
+            lista.appendChild(li);
+        });
+        detalhes.appendChild(lista);
+        detalhes.open = estavaAberto;
+        graficoQueixas.appendChild(detalhes);
+    }
 
     desenharColunas("graficoIdade", {
         itens: Object.keys(resumoHoje.idades).map(function (faixa) {
