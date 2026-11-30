@@ -1157,7 +1157,6 @@ if (btnConfirmar) {
         cor.className = "sugestao-cor cor-" + String(sugestao.cor).toLowerCase();
 
         document.getElementById("sugestaoEspecialidade").textContent = sugestao.especialidade;
-        document.getElementById("sugestaoJustificativa").textContent = sugestao.justificativa;
 
 
         document.getElementById("btnAplicarSugestao").onclick = function () {
