@@ -2097,8 +2097,32 @@ function desenharFilaAtendimento(fila) {
 
     semAtendimento.style.display = "none";
 
-    listaAtendimento.innerHTML =
-        fila.map(
+    // Uma fila por especialidade: agrupa pela sala que vai chamar (sem sala própria → Clínico Geral)
+    const SALA_POR_ESPECIALIDADE = {
+        "Clínico Geral": "Sala 01", "Pediatria": "Sala 02", "Odontologia": "Sala 03",
+        "Ortopedia": "Sala 04", "Cardiologia": "Sala 05", "Ginecologia": "Sala 06"
+    };
+    const grupos = {};
+    fila.forEach(function (paciente) {
+        const esp = SALA_POR_ESPECIALIDADE[paciente.especialidade] ? paciente.especialidade : "Clínico Geral";
+        (grupos[esp] = grupos[esp] || []).push(paciente);
+    });
+    const ordemGrupos = Object.keys(SALA_POR_ESPECIALIDADE).filter(function (esp) { return grupos[esp]; });
+
+    listaAtendimento.innerHTML = ordemGrupos.map(function (esp) {
+        const doGrupo = grupos[esp];
+        return `<div class="grupo-especialidade">
+                    <h3 class="grupo-especialidade-titulo">${escaparHTML(esp)} · ${SALA_POR_ESPECIALIDADE[esp]}
+                        <span>${doGrupo.length} aguardando</span></h3>
+                    ${desenharPacientesAtendimento(doGrupo)}
+                </div>`;
+    }).join("");
+
+}
+
+function desenharPacientesAtendimento(fila) {
+
+    return fila.map(
             function (paciente, indice) {
 
                 const opcoes =
@@ -2110,10 +2134,10 @@ function desenharFilaAtendimento(fila) {
                         }
                     ).join("");
 
-                const local =
-                    [paciente.especialidade, paciente.sala]
-                        .filter(Boolean)
-                        .join(" · ") || "Não informado";
+                // Vermelho e Laranja também podem ser chamados pela sala de Emergência
+                const local = (paciente.prioridade === "Vermelho" || paciente.prioridade === "Laranja")
+                    ? "Também na Emergência"
+                    : (paciente.especialidade || "Não informado");
 
                 // Regra 1: passou do tempo máximo da cor (Manchester). Só avisa; a ordem não muda.
                 const reavaliar = paciente.atrasado
@@ -2138,7 +2162,7 @@ function desenharFilaAtendimento(fila) {
                         </div>
 
                         <div class="dashboard-patient-info">
-                            <strong>${escaparHTML(paciente.posicao || indice + 1)}º · ${escaparHTML(paciente.nome)}${paciente.preferencial ? ' <span class="badge text-bg-info">Preferencial</span>' : ""}${reavaliar}</strong>
+                            <strong>${indice + 1}º · ${escaparHTML(paciente.nome)}${paciente.preferencial ? ' <span class="badge text-bg-info">Preferencial</span>' : ""}${reavaliar}</strong>
                             <span>
                                 Chegada ${formatarHorario(paciente.horarioChegada)} ·
                                 Queixa: ${escaparHTML(paciente.queixa)}
@@ -2395,11 +2419,11 @@ function atualizarGraficos() {
 
     if (diaHoje) {
 
-        diaHoje.total += estatisticas.atendidos;
+        diaHoje.total += estatisticas.finalizados;
 
     } else {
 
-        dias.push({ data: hoje, total: estatisticas.atendidos });
+        dias.push({ data: hoje, total: estatisticas.finalizados });
 
     }
 
@@ -3083,6 +3107,15 @@ if (
 
             let chamado;
 
+            // Consulta precisa de sala escolhida (o seletor carrega com a página)
+            if (tipo !== "triagem" && painelSala && !painelSala.value) {
+
+                alert("Aguarde carregar as salas e escolha uma.");
+
+                return;
+
+            }
+
             const concluiu = await comBotao(painelBtnChamar, async function () {
 
                 try {
@@ -3119,7 +3152,7 @@ if (
                 alert(
                     tipo === "triagem"
                         ? "Não há pacientes aguardando triagem."
-                        : "Não há pacientes aguardando atendimento."
+                        : "Ninguém aguardando para esta sala."
                 );
 
             }
@@ -3379,7 +3412,7 @@ if (
 
             painelStatus.textContent = "PACIENTE CHAMADO PARA CONSULTA";
 
-            painelDestino.textContent = chamada.destino || "Consultório";
+            painelDestino.textContent = chamada.destino || "Sala";
 
         }
 
@@ -3610,7 +3643,7 @@ async function carregarExemplos(botao) {
 
                     await api("/pacientes/" + encodeURIComponent(paciente.codigo) + "/classificacao", {
                         metodo: "POST",
-                        corpo: { prioridade: ex.cor, especialidade: ex.esp, sala: "Consultório 1", observacao: "" }
+                        corpo: { prioridade: ex.cor, especialidade: ex.esp, observacao: "" }
                     });
 
                 }

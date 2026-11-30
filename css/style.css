@@ -2716,3 +2716,24 @@ textarea.form-control {
     padding: 0 6px;
     font-size: 1rem;
 }
+
+/* Fila de atendimento agrupada por especialidade */
+.dashboard-patient-info .badge {
+    display: inline-block;
+    font-size: 11px;
+    color: #fff;
+    vertical-align: middle;
+}
+.dashboard-patient-info .badge.text-bg-info { color: #062c3a; }
+.grupo-especialidade + .grupo-especialidade { margin-top: 18px; }
+.grupo-especialidade-titulo {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    font-size: 15px;
+    font-weight: 700;
+    margin: 0 0 8px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--borda, #e3e7ee);
+}
+.grupo-especialidade-titulo span { font-size: 13px; font-weight: 500; color: var(--tinta-3); }
