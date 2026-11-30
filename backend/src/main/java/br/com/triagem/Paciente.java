@@ -237,6 +237,11 @@ public class Paciente {
         return especialidade;
     }
 
+    /** A sala é definida quando o paciente é chamado (a sala que ficou livre). */
+    void definirSala(String sala) {
+        this.sala = texto(sala);
+    }
+
     public String getSala() {
         return sala;
     }

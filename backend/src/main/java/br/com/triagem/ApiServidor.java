@@ -295,8 +295,27 @@ public final class ApiServidor {
 
                 if (rota.size() == 2 && rota.get(1).equals("chamar")) {
                     exigir(metodo, "POST");
-                    Paciente chamado = triagem.chamarProximo();
+                    // Com "sala": a sala que ficou livre chama o próximo dela. Sem: o primeiro da fila geral.
+                    String sala = texto(lerCorpoOpcional(troca), "sala", "");
+                    Paciente chamado = sala.isBlank() ? triagem.chamarProximo() : triagem.chamarProximo(sala);
                     return Resposta.okOuVazio(chamado == null ? null : paraJson(chamado, null));
+                }
+            }
+            case "salas" -> {
+                if (rota.size() == 1) {
+                    exigir(metodo, "GET");
+                    List<Map<String, Object>> salas = new ArrayList<>();
+                    Map<String, Paciente> proximos = triagem.proximoPorSala();
+                    for (TriagemService.Sala sala : TriagemService.SALAS) {
+                        Map<String, Object> json = new LinkedHashMap<>();
+                        json.put("nome", sala.nome());
+                        json.put("especialidade", sala.especialidade() == null
+                                ? "Vermelho e Laranja" : sala.especialidade());
+                        Paciente proximo = proximos.get(sala.nome());
+                        json.put("proximo", proximo == null ? null : paraJson(proximo, null));
+                        salas.add(json);
+                    }
+                    return Resposta.ok(salas);
                 }
             }
             case "estatisticas" -> {
@@ -401,10 +420,10 @@ public final class ApiServidor {
         Prioridade prioridade = lerPrioridade(corpo.get("prioridade"));
         String especialidade = limitar(exigirTexto(corpo, "especialidade", "Informe a especialidade."),
                 "especialidade", MAX_ESPECIALIDADE);
-        String sala = limitar(exigirTexto(corpo, "sala", "Informe a sala."), "sala", MAX_SALA);
         String observacao = limitar(texto(corpo, "observacao", ""), "observação", MAX_OBSERVACAO);
         SinaisVitais sinais = lerSinais(corpo::get); // fora da faixa → 400, antes de classificar
-        triagem.classificar(paciente.getCodigo(), prioridade.getNivel(), especialidade, sala, observacao, sinais);
+        // A sala não é escolhida na triagem: é a que ficar livre e chamar o paciente.
+        triagem.classificar(paciente.getCodigo(), prioridade.getNivel(), especialidade, "", observacao, sinais);
 
         return Resposta.ok(paraJson(paciente, posicao(paciente)));
     }

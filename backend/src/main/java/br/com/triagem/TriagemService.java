@@ -20,6 +20,9 @@ import java.util.function.Supplier;
  *    A chamada alterna: até PREFERENCIAIS_POR_COMUM preferenciais seguidos, depois um comum,
  *    para a fila comum não parar quando chegam muitos preferenciais;
  * 2. fila de atendimento — FilaAtendimento, ordenada por cor e depois por ordem de chegada.
+ *    Além da fila geral, cada especialidade tem a sua (FilaHeap), e a sala é escolhida na hora de chamar:
+ *    a sala da especialidade chama o primeiro da fila dela; a Emergência chama o primeiro da fila geral,
+ *    desde que seja Vermelho ou Laranja.
  *
  * Tudo fica em memória, nas estruturas de dados: nada é gravado em disco ou banco.
  */
@@ -28,6 +31,26 @@ public class TriagemService {
     static final int MAX_CHAMADAS = 20;
 
     private final FilaAtendimento fila;
+
+    /** Nome da sala de emergência: atende Vermelho e Laranja de qualquer especialidade. */
+    public static final String EMERGENCIA = "Emergência";
+
+    /** Uma sala do pronto-socorro. especialidade null = sala de emergência. */
+    public record Sala(String nome, String especialidade) {
+    }
+
+    /** Salas fixas do pronto-socorro, na ordem em que aparecem no site. */
+    public static final List<Sala> SALAS = List.of(
+            new Sala(EMERGENCIA, null),
+            new Sala("Sala 01", RecomendacaoTriagem.CLINICO_GERAL),
+            new Sala("Sala 02", "Pediatria"),
+            new Sala("Sala 03", "Odontologia"),
+            new Sala("Sala 04", "Ortopedia"),
+            new Sala("Sala 05", "Cardiologia"),
+            new Sala("Sala 06", "Ginecologia"));
+
+    /** Fila de cada especialidade (mesma ordem da fila geral). Especialidade sem sala vai para Clínico Geral. */
+    private final Map<String, FilaAtendimento> filasPorEspecialidade = new LinkedHashMap<>();
 
     /** Idade a partir da qual o cadastro é preferencial sozinho (Estatuto da Pessoa Idosa). */
     static final int IDADE_PREFERENCIAL = 60;
@@ -77,6 +100,9 @@ public class TriagemService {
     public TriagemService(FilaAtendimento fila, Supplier<LocalDateTime> relogio) {
         this.fila = fila;
         this.relogio = relogio;
+        for (Sala sala : SALAS) {
+            if (sala.especialidade() != null) filasPorEspecialidade.put(sala.especialidade(), new FilaHeap());
+        }
     }
 
     // ---------- Recepção ----------
@@ -111,7 +137,7 @@ public class TriagemService {
                 "Emergência: classificado como Vermelho na recepção, sem triagem.", relogio.get());
 
         long inicio = System.nanoTime();
-        fila.inserir(paciente);
+        inserirNaFila(paciente);
         contarOperacoes(1, inicio);
         return paciente;
     }
@@ -235,7 +261,7 @@ public class TriagemService {
         if (status == StatusPaciente.AGUARDANDO_ATENDIMENTO) {
             // Heap O(n), árvore O(log n), lista O(n).
             long inicio = System.nanoTime();
-            fila.remover(paciente);
+            removerDaFila(paciente);
             contarOperacoes(1, inicio);
         } else {
             // O(n): remove(Object) percorre a ArrayDeque do início até achar o paciente e depois
@@ -282,7 +308,7 @@ public class TriagemService {
         filaDe(paciente).remove(paciente); // O(n); não faz nada se já tinha sido chamado
 
         long inicio = System.nanoTime();
-        fila.inserir(paciente);
+        inserirNaFila(paciente);
         contarOperacoes(1, inicio);
         return paciente;
     }
@@ -294,24 +320,97 @@ public class TriagemService {
     }
 
     /**
-     * Tira o primeiro da fila de atendimento (removerPrimeiro) e muda o status para "Em atendimento".
-     * Null se a fila estiver vazia. A chamada vai para o painel da TV, com a sala informada na triagem.
+     * Tira o primeiro da fila geral (removerPrimeiro) e muda o status para "Em atendimento".
+     * Null se a fila estiver vazia. Sem sala escolhida: vai para a sala da especialidade dele.
      */
     public Paciente chamarProximo() {
         long inicio = System.nanoTime();
         Paciente paciente = fila.removerPrimeiro();
+        if (paciente == null) return null;
+        filaDaEspecialidade(paciente).remover(paciente);
+        contarOperacoes(1, inicio);
+        return iniciarAtendimento(paciente, salaDaEspecialidade(paciente.getEspecialidade()));
+    }
 
-        if (paciente != null) {
-            contarOperacoes(1, inicio);
-            // Continua no HashMap: a busca e as estatísticas precisam de quem já foi atendido.
-            paciente.iniciarAtendimento(relogio.get());
-            atendidos.add(paciente);
+    /**
+     * A sala ficou livre e chama o próximo dela:
+     * - sala de especialidade: o primeiro da fila daquela especialidade (cor, depois chegada);
+     * - Emergência: o primeiro da fila geral, só se for Vermelho ou Laranja.
+     * Null se não houver ninguém para essa sala.
+     *
+     * @throws IllegalArgumentException sala inexistente
+     */
+    public Paciente chamarProximo(String nomeSala) {
+        Sala sala = SALAS.stream().filter(s -> s.nome().equalsIgnoreCase(texto(nomeSala))).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Sala \"" + nomeSala + "\" não existe."));
 
-            String destino = paciente.getSala().isBlank() ? "Consultório" : paciente.getSala();
-            registrarChamada(paciente, Chamada.Tipo.CONSULTA, destino);
+        long inicio = System.nanoTime();
+        Paciente paciente;
+        if (sala.especialidade() == null) {
+            Paciente primeiro = fila.consultarPrimeiro();
+            if (primeiro == null || primeiro.getPrioridade().getNivel() > Prioridade.LARANJA.getNivel()) return null;
+            paciente = fila.removerPrimeiro();
+            filaDaEspecialidade(paciente).remover(paciente);
+        } else {
+            paciente = filasPorEspecialidade.get(sala.especialidade()).removerPrimeiro();
+            if (paciente == null) return null;
+            fila.remover(paciente);
         }
+        contarOperacoes(2, inicio);
+        return iniciarAtendimento(paciente, sala.nome());
+    }
 
+    /** Próximo de cada sala, sem tirar ninguém da fila (null = ninguém para ela). */
+    public Map<String, Paciente> proximoPorSala() {
+        Map<String, Paciente> mapa = new LinkedHashMap<>();
+        for (Sala sala : SALAS) {
+            Paciente proximo;
+            if (sala.especialidade() == null) {
+                Paciente primeiro = fila.consultarPrimeiro();
+                proximo = primeiro != null && primeiro.getPrioridade().getNivel() <= Prioridade.LARANJA.getNivel()
+                        ? primeiro : null;
+            } else {
+                proximo = filasPorEspecialidade.get(sala.especialidade()).consultarPrimeiro();
+            }
+            mapa.put(sala.nome(), proximo);
+        }
+        return mapa;
+    }
+
+    private Paciente iniciarAtendimento(Paciente paciente, String sala) {
+        // Continua no HashMap: a busca e as estatísticas precisam de quem já foi atendido.
+        paciente.definirSala(sala);
+        paciente.iniciarAtendimento(relogio.get());
+        atendidos.add(paciente);
+        registrarChamada(paciente, Chamada.Tipo.CONSULTA, sala);
         return paciente;
+    }
+
+    private static String texto(String valor) {
+        return valor == null ? "" : valor.trim();
+    }
+
+    /** Especialidade sem sala própria (ex.: "Outro") é atendida pelo Clínico Geral. */
+    private FilaAtendimento filaDaEspecialidade(Paciente paciente) {
+        FilaAtendimento propria = filasPorEspecialidade.get(paciente.getEspecialidade());
+        return propria != null ? propria : filasPorEspecialidade.get(RecomendacaoTriagem.CLINICO_GERAL);
+    }
+
+    private static String salaDaEspecialidade(String especialidade) {
+        for (Sala sala : SALAS) {
+            if (especialidade != null && especialidade.equals(sala.especialidade())) return sala.nome();
+        }
+        return SALAS.get(1).nome(); // Clínico Geral
+    }
+
+    private void inserirNaFila(Paciente paciente) {
+        fila.inserir(paciente);
+        filaDaEspecialidade(paciente).inserir(paciente);
+    }
+
+    private void removerDaFila(Paciente paciente) {
+        fila.remover(paciente);
+        filaDaEspecialidade(paciente).remover(paciente);
     }
 
     /**
@@ -411,9 +510,9 @@ public class TriagemService {
         // Remover ANTES de mudar a prioridade: com o paciente ainda dentro do TreeSet
         // ou da lista ordenada, a mudança deixaria a estrutura fora de ordem.
         long inicio = System.nanoTime();
-        fila.remover(paciente);
+        removerDaFila(paciente);
         paciente.reclassificar(prioridade, motivo, responsavel, relogio.get());
-        fila.inserir(paciente);
+        inserirNaFila(paciente);
         contarOperacoes(2, inicio);
 
         return true;

@@ -120,7 +120,6 @@ public class Main {
         mostrarPrioridades();
         int prioridade = lerInteiro("Prioridade (1 a 5): ");
         String especialidade = lerTexto("Especialidade (opcional): ");
-        String sala = lerTexto("Sala (opcional): ");
         String observacao = lerTexto("Observação (opcional): ");
 
         System.out.println("Sinais vitais (Enter pula):");
@@ -131,7 +130,7 @@ public class Main {
                 lerInteiroOpcional("  Frequência cardíaca (bpm): "),
                 lerInteiroOpcional("  Dor (0 a 10): "));
 
-        Paciente paciente = triagem.classificar(codigo, prioridade, especialidade, sala, observacao, sinais);
+        Paciente paciente = triagem.classificar(codigo, prioridade, especialidade, "", observacao, sinais);
         System.out.println(paciente.getCodigoFormatado() + " classificado como "
                 + paciente.getPrioridade().getDescricao() + ". Posição na fila de atendimento: "
                 + triagem.posicaoNaFila(codigo));

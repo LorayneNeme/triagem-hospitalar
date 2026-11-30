@@ -154,9 +154,9 @@ class ApiNovasRotasTest {
         assertEquals("2026-11-28T09:00:00", ultima.get("horario"));
         assertEquals(false, ultima.get("rechamada"));
 
-        post("/api/pacientes/P001/classificacao", "{\"prioridade\":\"Laranja\",\"especialidade\":\"Clínico Geral\",\"sala\":\"Sala 04\"}");
+        post("/api/pacientes/P001/classificacao", "{\"prioridade\":\"Laranja\",\"especialidade\":\"Ortopedia\"}");
         relogio.avancar(Duration.ofMinutes(7));
-        post("/api/fila-atendimento/chamar", null);
+        post("/api/fila-atendimento/chamar", "{\"sala\":\"Sala 04\"}");
 
         Map<String, Object> painel = get("/api/painel").obj();
         Map<String, Object> consulta = (Map<String, Object>) painel.get("ultima");
@@ -320,17 +320,24 @@ class ApiNovasRotasTest {
     // ---------- Validação de campos ----------
 
     @Test
-    void classificacaoExigeEspecialidadeESala() throws Exception {
+    void classificacaoExigeEspecialidadeMasNaoSala() throws Exception {
         post("/api/pacientes", "{\"nome\":\"Ana\",\"idade\":30,\"queixa\":\"Febre\"}");
 
         Resposta semEspecialidade = post("/api/pacientes/P001/classificacao", "{\"prioridade\":3,\"sala\":\"Sala 01\"}");
         assertEquals(400, semEspecialidade.status());
         assertEquals("Informe a especialidade.", semEspecialidade.obj().get("erro"));
 
-        Resposta semSala = post("/api/pacientes/P001/classificacao", "{\"prioridade\":3,\"especialidade\":\"Pediatria\",\"sala\":\"  \"}");
-        assertEquals(400, semSala.status());
-        assertEquals("Informe a sala.", semSala.obj().get("erro"));
         assertEquals("Aguardando triagem", get("/api/pacientes/P001").obj().get("status"));
+
+        // A sala é escolhida na hora de chamar, não na triagem.
+        Resposta semSala = post("/api/pacientes/P001/classificacao", "{\"prioridade\":3,\"especialidade\":\"Pediatria\"}");
+        assertEquals(200, semSala.status());
+        assertEquals("", semSala.obj().get("sala"));
+
+        assertEquals(400, post("/api/fila-atendimento/chamar", "{\"sala\":\"Sala 99\"}").status());
+        Map<String, Object> chamado = post("/api/fila-atendimento/chamar", "{\"sala\":\"Sala 02\"}").obj();
+        assertEquals("P001", chamado.get("codigo"));
+        assertEquals("Sala 02", chamado.get("sala"));
     }
 
     @Test

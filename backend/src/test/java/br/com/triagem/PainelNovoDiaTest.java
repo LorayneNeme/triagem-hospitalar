@@ -86,13 +86,13 @@ class PainelNovoDiaTest {
         assertNull(triagem.prioridade());
         assertEquals(1, s.quantidadeEmTriagem());
 
-        s.classificar(1, 2, "Cardiologia", "Sala 03", "");
+        s.classificar(1, 2, "Cardiologia", "", "");
         assertEquals(0, s.quantidadeEmTriagem());
         s.chamarProximo();
 
         Chamada consulta = s.ultimaChamada();
         assertEquals(Chamada.Tipo.CONSULTA, consulta.tipo());
-        assertEquals("Sala 03", consulta.destino()); // a sala que a enfermagem informou
+        assertEquals("Sala 05", consulta.destino()); // a sala da Cardiologia
         assertEquals(Prioridade.LARANJA, consulta.prioridade());
         assertTrue(consulta.id() > triagem.id());
 
@@ -104,10 +104,10 @@ class PainelNovoDiaTest {
     }
 
     @Test
-    void consultaSemSalaVaiParaOConsultorio() {
+    void consultaSemSalaVaiParaASalaDoClinicoGeral() {
         novo("Ana", 4, "");
         s.chamarProximo();
-        assertEquals("Consultório", s.ultimaChamada().destino());
+        assertEquals("Sala 01", s.ultimaChamada().destino());
     }
 
     @Test

@@ -933,7 +933,6 @@ function faltaParaConfirmar() {
 
     if (!prioridadeSelecionada) falta.push("a classificação de risco");
     if (!valorCampo("especialidade")) falta.push("a especialidade");
-    if (!valorCampo("sala")) falta.push("a sala");
 
     return falta;
 
@@ -1188,7 +1187,7 @@ if (btnConfirmar) {
 
     }
 
-    ["especialidade", "sala"].forEach(function (id) {
+    ["especialidade"].forEach(function (id) {
 
         const campo = document.getElementById(id);
 
@@ -1245,20 +1244,11 @@ if (btnConfirmar) {
             }
 
             const especialidade = document.getElementById("especialidade").value;
-            const sala = document.getElementById("sala").value;
             const observacao = document.getElementById("observacao").value.trim();
 
             if (!especialidade) {
 
                 alert("Erro: selecione a especialidade.");
-
-                return;
-
-            }
-
-            if (!sala) {
-
-                alert("Erro: selecione a sala.");
 
                 return;
 
@@ -1277,7 +1267,6 @@ if (btnConfirmar) {
                             corpo: {
                                 prioridade: prioridadeSelecionada,
                                 especialidade: especialidade,
-                                sala: sala,
                                 observacao: observacao,
                                 ...lerSinaisVitais()
                             }
@@ -1320,7 +1309,6 @@ if (btnConfirmar) {
                 "\nPaciente: " + classificado.nome +
                 "\nClassificação: " + classificado.prioridade +
                 "\nEspecialidade: " + classificado.especialidade +
-                "\nSala: " + (classificado.sala || "Não informada") +
                 (classificado.posicao
                     ? "\n\nPosição na fila de atendimento: " + classificado.posicao + "º"
                     : "")
@@ -3009,6 +2997,8 @@ const painelResumoFilas = document.querySelector(".controle-titulo p");
 const painelProximo = document.getElementById("proximoChamada");
 const painelProximoTexto = document.getElementById("proximoChamadaTexto");
 const painelTextoChamar = document.getElementById("textoBtnChamar");
+const painelBlocoSala = document.getElementById("blocoSalaChamada");
+const painelSala = document.getElementById("salaChamada");
 
 if (
     painelBtnTriagem &&
@@ -3048,6 +3038,8 @@ if (
         painelBtnConsulta.classList.toggle("ativo", tipo === "consulta");
         painelBtnConsulta.classList.toggle("active", tipo === "consulta");
 
+        if (painelBlocoSala) painelBlocoSala.hidden = tipo !== "consulta";
+
         try {
 
             localStorage.setItem("painelTipoChamada", tipo);
@@ -3061,6 +3053,18 @@ if (
     }
 
     escolherTipo(tipoChamada);
+
+    if (painelSala) {
+
+        painelSala.addEventListener("change", function () {
+
+            try { localStorage.setItem("painelSala", painelSala.value); } catch (erro) { /* só nesta página */ }
+
+            carregarProximo();
+
+        });
+
+    }
 
     // Trocar o tipo já mostra o próximo da outra fila, sem esperar o ciclo de 2 s
 
@@ -3087,7 +3091,9 @@ if (
                         tipo === "triagem"
                             ? "/fila-triagem/chamar"
                             : "/fila-atendimento/chamar",
-                        { metodo: "POST" }
+                        tipo === "triagem" || !painelSala || !painelSala.value
+                            ? { metodo: "POST" }
+                            : { metodo: "POST", corpo: { sala: painelSala.value } }
                     );
 
                     return true;
@@ -3199,7 +3205,36 @@ if (
 
         } else {
 
-            proximo = await api("/fila-atendimento/proximo");
+            // Fila da especialidade da sala escolhida; a Emergência só chama Vermelho e Laranja
+            const salas = await api("/salas") || [];
+
+            if (painelSala && !painelSala.options.length) {
+
+                salas.forEach(function (sala) {
+
+                    const opcao = document.createElement("option");
+                    opcao.value = sala.nome;
+                    opcao.textContent = sala.nome + " · " + sala.especialidade;
+                    painelSala.appendChild(opcao);
+
+                });
+
+                try {
+
+                    const salva = localStorage.getItem("painelSala");
+                    if (salva && salas.some(function (s) { return s.nome === salva; })) painelSala.value = salva;
+
+                } catch (erro) {
+
+                    // Sem localStorage: fica a primeira sala
+
+                }
+
+            }
+
+            const escolhida = salas.find(function (s) { return painelSala && s.nome === painelSala.value; });
+
+            proximo = escolhida ? escolhida.proximo : await api("/fila-atendimento/proximo");
 
         }
 
@@ -3230,7 +3265,7 @@ if (
             painelProximoTexto.textContent =
                 tipo === "triagem"
                     ? "Ninguém aguardando triagem"
-                    : "Ninguém aguardando consulta";
+                    : "Ninguém aguardando para esta sala";
 
             if (painelTextoChamar) {
 
