@@ -33,6 +33,9 @@ import java.util.regex.Pattern;
  * Percorrer uma lista com as m regras para cada palavra custaria O(k · m); o HashMap evita isso.
  * Fica a regra de maior prioridade (no empate, a primeira encontrada). Depois, ajustes:
  * frase intensa sobe um nível, bebês e idosos sobem um nível, crianças vão para a Pediatria.
+ * Por fim, os sinais vitais (se medidos) impõem uma cor mínima: saturação &lt; 90, sistólica &lt; 90 ou &ge; 180,
+ * FC &gt; 130 ou &lt; 40 e dor &ge; 8 levam no mínimo a Laranja; temperatura &ge; 39 e dor 5–7, no mínimo a Amarelo.
+ * Cada sinal é uma comparação: O(1).
  */
 public final class RecomendacaoTriagem {
 
@@ -353,6 +356,14 @@ public final class RecomendacaoTriagem {
      * @throws IllegalArgumentException queixa vazia ou idade fora de 0 a 130
      */
     public Resultado recomendar(String queixa, Integer idade) {
+        return recomendar(queixa, idade, SinaisVitais.NENHUM);
+    }
+
+    /**
+     * Igual ao anterior, considerando também os sinais vitais (null = nenhum medido).
+     * Um sinal alterado só sobe a cor, nunca desce.
+     */
+    public Resultado recomendar(String queixa, Integer idade, SinaisVitais sinais) {
         if (queixa == null || queixa.isBlank()) {
             throw new IllegalArgumentException("Informe a queixa.");
         }
@@ -420,7 +431,6 @@ public final class RecomendacaoTriagem {
             // "dor forte", "muito vômito": sobe um nível, mas a intensidade sozinha não chega ao Vermelho.
             if (analise.frasesIntensas().contains(fraseDaMelhor) && prioridade.getNivel() >= Prioridade.AMARELO.getNivel()) {
                 prioridade = Prioridade.porNivel(prioridade.getNivel() - 1);
-                ajustes.add("Cor elevada em um nível pela intensidade relatada.");
             }
         }
 
@@ -435,6 +445,16 @@ public final class RecomendacaoTriagem {
             if (idade <= IDADE_PEDIATRIA && especialidade.equals(CLINICO_GERAL)) {
                 especialidade = PEDIATRIA;
                 ajustes.add(PEDIATRIA + " porque o paciente tem até " + IDADE_PEDIATRIA + " anos.");
+            }
+        }
+
+        if (sinais != null) {
+            for (SinaisVitais.Alerta alerta : sinais.alertas()) {
+                if (prioridade.getNivel() > alerta.minima().getNivel()) {
+                    prioridade = alerta.minima();
+                    ajustes.add("Cor elevada para " + prioridade.getDescricao() + " pelos sinais vitais: "
+                            + alerta.motivo() + ".");
+                }
             }
         }
 

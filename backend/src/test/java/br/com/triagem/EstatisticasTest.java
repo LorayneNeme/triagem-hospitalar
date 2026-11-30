@@ -40,7 +40,7 @@ class EstatisticasTest {
         int b = s.cadastrarPaciente("B", 30).getCodigo();
         s.classificar(a, 3);
         s.classificar(b, 4);
-        s.alterarPrioridade(b, 1);
+        s.alterarPrioridade(b, 1, "teste", "");
         s.chamarProximo();
         s.chamarProximo();
         s.chamarProximo(); // fila vazia: não conta

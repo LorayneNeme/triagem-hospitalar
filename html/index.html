@@ -170,6 +170,24 @@
 
                         </div>
 
+                        <!-- PREFERENCIAL -->
+                        <div class="form-check mb-3">
+                            <input class="form-check-input" type="checkbox" id="preferencial">
+                            <label class="form-check-label" for="preferencial">
+                                Atendimento preferencial (gestante, lactante, pessoa com deficiência).
+                                60 anos ou mais já é preferencial.
+                            </label>
+                        </div>
+
+                        <!-- EMERGÊNCIA EVIDENTE: Vermelho direto, sem fila de triagem -->
+                        <div class="form-check mb-3 emergencia-check">
+                            <input class="form-check-input" type="checkbox" id="emergencia">
+                            <label class="form-check-label text-danger fw-semibold" for="emergencia">
+                                Emergência evidente (parada, inconsciente, hemorragia grave...):
+                                classificar como Vermelho e enviar direto à fila de atendimento.
+                            </label>
+                        </div>
+
                         <!-- ENDEREÇO -->
                         <div class="mb-3">
                             <label for="endereco" class="form-label">
@@ -238,6 +256,10 @@
                             id="codigoPaciente">
                             A000
                         </div>
+
+                        <p class="texto-codigo text-danger fw-semibold" id="avisoEmergencia" style="display: none;">
+                            Emergência: classificado como Vermelho, direto na fila de atendimento.
+                        </p>
 
                         <p class="texto-codigo">
                             Guarde este código para acompanhar a chamada no painel.

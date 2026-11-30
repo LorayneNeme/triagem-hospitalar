@@ -674,6 +674,18 @@ if (formulario) {
 
         }
 
+        const emergencia = document.getElementById("emergencia");
+        const ehEmergencia = Boolean(emergencia && emergencia.checked);
+
+        if (
+            ehEmergencia &&
+            !window.confirm("Confirmar EMERGÊNCIA? O paciente será classificado como Vermelho sem passar pela triagem.")
+        ) {
+
+            return;
+
+        }
+
         const botao =
             formulario.querySelector("button[type='submit']");
 
@@ -692,7 +704,9 @@ if (formulario) {
                         idade: idade,
                         telefone: telefone,
                         endereco: endereco,
-                        queixa: queixa
+                        queixa: queixa,
+                        preferencial: document.getElementById("preferencial").checked,
+                        emergencia: ehEmergencia
                     }
                 });
 
@@ -713,6 +727,10 @@ if (formulario) {
             if (confirmacao && codigoPaciente) {
 
                 codigoPaciente.textContent = paciente.codigo;
+
+                const avisoEmergencia = document.getElementById("avisoEmergencia");
+
+                if (avisoEmergencia) avisoEmergencia.style.display = ehEmergencia ? "block" : "none";
 
                 confirmacao.style.display = "block";
 
@@ -1120,6 +1138,10 @@ if (btnConfirmar) {
 
             if (idade !== undefined && idade !== null) parametros.set("idade", idade);
 
+            // Sinais vitais preenchidos também entram na sugestão (vazio = não medido)
+            const sinais = lerSinaisVitais();
+            Object.keys(sinais).forEach(function (campo) { parametros.set(campo, sinais[campo]); });
+
             sugestao = await api("/recomendacao?" + parametros.toString());
 
         } catch (erro) {
@@ -1172,6 +1194,29 @@ if (btnConfirmar) {
         const campo = document.getElementById(id);
 
         if (campo) campo.addEventListener("change", atualizarBotaoConfirmar);
+
+    });
+
+    // Sinais vitais: recarrega a sugestão quando mudam (com uma pequena espera enquanto digita)
+    let esperaSinais = null;
+
+    document.querySelectorAll(".sinal-vital").forEach(function (campo) {
+
+        campo.addEventListener("input", function () {
+
+            clearTimeout(esperaSinais);
+
+            esperaSinais = setTimeout(function () {
+
+                if (pacienteTriagem && aguardaClassificacao(pacienteTriagem) && pacienteTriagem.queixa) {
+
+                    carregarSugestao(pacienteTriagem.queixa, pacienteTriagem.idade);
+
+                }
+
+            }, 400);
+
+        });
 
     });
 
@@ -1234,7 +1279,8 @@ if (btnConfirmar) {
                                 prioridade: prioridadeSelecionada,
                                 especialidade: especialidade,
                                 sala: sala,
-                                observacao: observacao
+                                observacao: observacao,
+                                ...lerSinaisVitais()
                             }
                         }
                     );
@@ -1285,6 +1331,25 @@ if (btnConfirmar) {
 
         }
     );
+
+}
+
+
+// SINAIS VITAIS (triagem.html): só os campos preenchidos, com os nomes da API
+
+function lerSinaisVitais() {
+
+    const sinais = {};
+
+    ["pressaoSistolica", "saturacao", "temperatura", "frequenciaCardiaca"].forEach(function (id) {
+
+        const campo = document.getElementById(id);
+
+        if (campo && campo.value.trim() !== "") sinais[id] = campo.value.trim();
+
+    });
+
+    return sinais;
 
 }
 
@@ -1610,7 +1675,7 @@ async function carregarFilaTriagem() {
                         </div>
 
                         <div class="patient-info">
-                            <h3>${escaparHTML(paciente.nome)}</h3>
+                            <h3>${escaparHTML(paciente.nome)}${paciente.preferencial ? ' <span class="badge text-bg-info">Preferencial</span>' : ""}</h3>
                             <p>
                                 <i class="bi bi-chat-left-text"></i>
                                 ${escaparHTML(paciente.queixa)}
@@ -1681,7 +1746,7 @@ async function carregarFilaTriagem() {
                         </div>
 
                         <div class="patient-info">
-                            <h3>${escaparHTML(paciente.nome)}</h3>
+                            <h3>${escaparHTML(paciente.nome)}${paciente.preferencial ? ' <span class="badge text-bg-info">Preferencial</span>' : ""}</h3>
                             <p>
                                 <i class="bi bi-chat-left-text"></i>
                                 ${escaparHTML(paciente.queixa)}
@@ -1815,13 +1880,29 @@ async function alterarPrioridade(seletor) {
 
     }
 
+    // Motivo obrigatório (a API devolve 400 sem ele); responsável opcional
+
+    const motivo = (window.prompt("Motivo da reclassificação (" + anterior + " → " + nova + "):") || "").trim();
+
+    if (!motivo) {
+
+        seletor.value = anterior;
+
+        alert("Reclassificação cancelada: informe o motivo.");
+
+        return;
+
+    }
+
+    const responsavel = (window.prompt("Responsável pela alteração (opcional):") || "").trim();
+
     await comBotao(seletor, async function () {
 
         try {
 
             const paciente = await api(
                 "/pacientes/" + encodeURIComponent(codigo) + "/prioridade",
-                { metodo: "PUT", corpo: { prioridade: nova } }
+                { metodo: "PUT", corpo: { prioridade: nova, motivo: motivo, responsavel: responsavel } }
             );
 
             seletor.setAttribute("data-atual", paciente.prioridade);
@@ -2047,19 +2128,35 @@ function desenharFilaAtendimento(fila) {
                         .filter(Boolean)
                         .join(" · ") || "Não informado";
 
+                // Regra 1: passou do tempo máximo da cor (Manchester). Só avisa; a ordem não muda.
+                const reavaliar = paciente.atrasado
+                    ? ` <span class="badge text-bg-danger badge-reavaliar" title="Acima do tempo máximo de ${escaparHTML(paciente.tempoMaximoMinutos)} min da cor">Reavaliar · +${escaparHTML(paciente.minutosAlemDoLimite)} min</span>`
+                    : "";
+
+                // Regra 4: histórico de reclassificações (no máximo 3)
+                const historico = (paciente.reclassificacoes || []).length
+                    ? `<small class="historico-reclassificacao">Reclassificações: ${
+                        paciente.reclassificacoes.map(function (r) {
+                            return escaparHTML(formatarHorario(r.horario) + " " + r.anterior + " → " + r.nova + ": " + r.motivo
+                                + (r.responsavel ? " (" + r.responsavel + ")" : ""));
+                        }).join("; ")
+                    }</small>`
+                    : "";
+
                 return `
-                    <div class="dashboard-patient">
+                    <div class="dashboard-patient${paciente.atrasado ? " atrasado" : ""}">
 
                         <div class="dashboard-patient-code">
                             ${escaparHTML(paciente.codigo)}
                         </div>
 
                         <div class="dashboard-patient-info">
-                            <strong>${escaparHTML(paciente.posicao || indice + 1)}º · ${escaparHTML(paciente.nome)}</strong>
+                            <strong>${escaparHTML(paciente.posicao || indice + 1)}º · ${escaparHTML(paciente.nome)}${paciente.preferencial ? ' <span class="badge text-bg-info">Preferencial</span>' : ""}${reavaliar}</strong>
                             <span>
                                 Chegada ${formatarHorario(paciente.horarioChegada)} ·
                                 Queixa: ${escaparHTML(paciente.queixa)}
                             </span>
+                            ${historico}
                         </div>
 
                         <div class="dashboard-patient-priority" data-cor="${escaparHTML(paciente.prioridade)}">

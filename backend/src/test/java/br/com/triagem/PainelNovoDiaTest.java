@@ -127,7 +127,7 @@ class PainelNovoDiaTest {
         Paciente atendido = novo("Ana", 3, "Sala 01");
         Paciente finalizado = novo("Bia", 4, "Sala 02");
         Paciente aguardando = novo("Caio", 2, "Sala 03");
-        s.alterarPrioridade(aguardando.getCodigo(), 5); // Caio vai para o fim da fila
+        s.alterarPrioridade(aguardando.getCodigo(), 5, "teste", ""); // Caio vai para o fim da fila
         s.chamarProximo(); // Ana
         s.chamarProximo(); // Bia
         s.finalizarAtendimento(finalizado.getCodigo());

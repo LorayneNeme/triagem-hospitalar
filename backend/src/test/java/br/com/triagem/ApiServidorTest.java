@@ -99,7 +99,7 @@ class ApiServidorTest {
                 get("/api/fila-atendimento").lista().stream().map(p -> p.get("codigo")).toList());
 
         // Alterar prioridade.
-        Resposta alterado = enviar("PUT", "/api/pacientes/P001/prioridade", "{\"prioridade\":\"Vermelho\"}");
+        Resposta alterado = enviar("PUT", "/api/pacientes/P001/prioridade", "{\"prioridade\":\"Vermelho\",\"motivo\":\"Piora do quadro\"}");
         assertEquals(200, alterado.status());
         assertEquals(1L, alterado.obj().get("posicao")); // empate na cor: chegou antes
         assertEquals("P001", get("/api/fila-atendimento/proximo").obj().get("codigo"));

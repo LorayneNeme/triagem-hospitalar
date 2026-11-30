@@ -31,6 +31,53 @@ Quanto menor o número, maior a prioridade. Com a mesma cor, quem chegou primeir
 (spec 4.3). O desempate usa a **ordem de cadastro** (`ordemChegada`), não o relógio: se o relógio do
 computador for ajustado para trás, a ordem da fila não muda.
 
+### Preferencial na triagem
+
+A fila de triagem (antes da cor) tem duas `ArrayDeque`: **preferencial** (60 anos ou mais, marcado
+sozinho; gestante, lactante e PcD, marcados no cadastro) e **comum**. A chamada alterna: até 2
+preferenciais seguidos, depois 1 comum, para a fila comum não parar. Depois da classificação, vale só
+a cor: um preferencial Verde não passa na frente de um Amarelo.
+
+### Regra 1 — Reavaliação por tempo máximo (Manchester)
+
+Cada cor tem um tempo máximo de espera, contado da classificação (`horarioTriagem`) pelo relógio do
+`TriagemService`: Vermelho 0 min, Laranja 10, Amarelo 60, Verde 120, Azul 240
+(`Prioridade.getTempoMaximoMinutos()`). Quem aguarda atendimento além disso fica **atrasado** (fração de
+minuto conta como 1). É só um aviso: **a ordem da fila não muda**.
+`listarAtrasados()` devolve os atrasados na ordem da fila (custo de `listarEmOrdem()` + O(n)).
+API: `GET /api/fila-atendimento/atrasados`, campos `atrasado`/`minutosAlemDoLimite` no paciente e
+`atrasados` nas estatísticas. Site: badge vermelho "Reavaliar" no dashboard. Menu: opções 8 e 9.
+
+### Regra 2 — Sinais vitais na triagem
+
+Campos opcionais (`SinaisVitais`): `pressaoSistolica` (40–300 mmHg), `saturacao` (50–100%),
+`temperatura` (30–45 °C), `frequenciaCardiaca` (20–250 bpm), `dor` (0–10). Fora da faixa → 400.
+Ficam no paciente na classificação. Na recomendação, impõem uma cor mínima (só sobem, nunca descem):
+
+| Sinal | Cor mínima |
+|---|---|
+| saturação < 90 | Laranja |
+| sistólica < 90 ou ≥ 180 | Laranja |
+| FC > 130 ou < 40 | Laranja |
+| dor ≥ 8 | Laranja |
+| temperatura ≥ 39 | Amarelo |
+| dor 5–7 | Amarelo |
+
+O motivo vai para a justificativa, como o ajuste por idade. Cada sinal é uma comparação O(1).
+
+### Regra 3 — Vermelho direto (emergência evidente)
+
+`cadastrarEmergencia(...)` cadastra e já classifica como Vermelho, sem passar pela fila de triagem
+(inserção direta na fila de atendimento). API: `"emergencia": true` no `POST /api/pacientes`.
+Site: caixa "Emergência evidente" na recepção. Menu: pergunta no cadastro (opção 1).
+
+### Regra 4 — Histórico de reclassificações
+
+Toda alteração de prioridade registra `{anterior, nova, horario, motivo, responsavel}` numa lista no
+paciente (inserção O(1)). `motivo` é obrigatório (400 se vazio); `responsavel` é opcional. No máximo
+**3 reclassificações por paciente**: a 4ª dá `IllegalStateException` → 409. A versão antiga
+`alterarPrioridade(codigo, nivel)` continua para o benchmark e os testes e registra "Motivo não informado".
+
 ## Estruturas utilizadas
 
 - `ArrayDeque<Paciente>`: fila de triagem (FIFO). Cadastrar e chamar são O(1).
@@ -136,25 +183,26 @@ java -cp out br.com.triagem.ApiServidor
 
 | Método | Rota | Corpo | Resposta |
 |---|---|---|---|
-| POST | `/api/pacientes` | `nome`, `idade`, `telefone`, `endereco`, `queixa` | 201 + paciente (`Location: /api/pacientes/P001`) |
+| POST | `/api/pacientes` | `nome`, `idade`, `telefone`, `endereco`, `queixa`, `preferencial`, `emergencia` (true = Vermelho direto) | 201 + paciente (`Location: /api/pacientes/P001`) |
 | GET | `/api/pacientes` | — | todos os pacientes do dia, em ordem de cadastro |
 | GET | `/api/pacientes/{codigo}` | — | paciente |
-| DELETE | `/api/pacientes/{codigo}` | — | paciente removido (só quem está "Aguardando triagem", na fila ou já chamado); 409 se já foi classificado |
+| DELETE | `/api/pacientes/{codigo}` | — | paciente removido (quem ainda não foi chamado pelo médico: desistiu ou cadastro errado); 409 se já está "Em atendimento" ou "Atendido" |
 | GET | `/api/fila-triagem` | — | fila de triagem, em ordem de chegada |
 | POST | `/api/fila-triagem/chamar` | — | primeiro da triagem (sai da fila e vai para o painel), ou 204 se vazia |
-| POST | `/api/pacientes/{codigo}/classificacao` | `prioridade`, `especialidade`, `sala`, `observacao` | paciente, já na fila de atendimento |
+| POST | `/api/pacientes/{codigo}/classificacao` | `prioridade`, `especialidade`, `sala`, `observacao`; opcionais: `pressaoSistolica`, `saturacao`, `temperatura`, `frequenciaCardiaca`, `dor` | paciente, já na fila de atendimento |
 | GET | `/api/fila-atendimento` | — | fila de atendimento, na ordem de chamada |
+| GET | `/api/fila-atendimento/atrasados` | — | pacientes acima do tempo máximo da cor, na ordem da fila |
 | GET | `/api/fila-atendimento/proximo` | — | próximo, sem tirar da fila, ou 204 se vazia |
 | POST | `/api/fila-atendimento/chamar` | — | paciente chamado ("Em atendimento", vai para o painel), ou 204 se vazia |
 | POST | `/api/pacientes/{codigo}/finalizacao` | — | paciente com status "Atendido" |
-| PUT | `/api/pacientes/{codigo}/prioridade` | `prioridade` | paciente com a nova posição |
+| PUT | `/api/pacientes/{codigo}/prioridade` | `prioridade`, `motivo` (obrigatório), `responsavel` | paciente com a nova posição; 400 sem motivo, 409 depois de 3 reclassificações |
 | GET | `/api/estatisticas` | — | totais, quantidade por cor, tempos de espera e desempenho da fila |
 | GET | `/api/painel` | — | última chamada e as 5 anteriores (a TV consulta a cada ~2 s) |
 | POST | `/api/painel/rechamar` | — | repete a última chamada, ou 204 se ninguém foi chamado |
 | POST | `/api/novo-dia` | opcional: `{"data": "2026-11-28"}` | resumo do dia encerrado |
 | GET | `/api/historico` | — | resumos dos dias encerrados, em ordem de data |
 | GET | `/api/saude` | — | `{"status": "ok", ...}`: usada pelo *health check* da hospedagem |
-| GET | `/api/recomendacao?queixa=...&idade=...` | — | cor e especialidade sugeridas pela queixa (ver "Recomendação pela queixa"); `idade` é opcional |
+| GET | `/api/recomendacao?queixa=...&idade=...` | — | cor e especialidade sugeridas pela queixa (ver "Recomendação pela queixa"); `idade` e os sinais vitais (`saturacao`, `pressaoSistolica`, `temperatura`, `frequenciaCardiaca`, `dor`) são opcionais |
 
 - `{codigo}` aceita `P001`, `p1` ou `1`.
 - `idade` aceita número ou texto (`30` ou `"30"`), como vem de um `<input>`.
@@ -168,7 +216,7 @@ Códigos de erro:
 | 400 | JSON inválido, campo obrigatório faltando, idade fora de 0–130, código, prioridade ou data inválidos, recomendação sem `queixa` |
 | 404 | paciente ou rota inexistente |
 | 405 | método errado para a rota (ex.: `DELETE /api/pacientes`) |
-| 409 | classificar duas vezes, alterar a prioridade de quem não está na fila de atendimento, finalizar quem não está "Em atendimento", remover quem já foi classificado |
+| 409 | classificar duas vezes, alterar a prioridade de quem não está na fila de atendimento, finalizar quem não está "Em atendimento", remover quem já foi chamado pelo médico |
 
 ### Remover paciente
 
@@ -234,13 +282,22 @@ decide a classificação é a enfermagem.**
   "horarioAtendimento": null,
   "horarioFinalizacao": null,
   "tempoEsperaMinutos": null,
-  "posicao": 1
+  "posicao": 1,
+  "tempoMaximoMinutos": 10,
+  "atrasado": false,
+  "minutosAlemDoLimite": 0,
+  "sinaisVitais": {"pressaoSistolica": 120, "saturacao": 97, "temperatura": 37.8, "frequenciaCardiaca": null, "dor": 3},
+  "reclassificacoes": [
+    {"anterior": "Verde", "nova": "Laranja", "horario": "2026-11-09T13:40:00", "motivo": "Dor piorou", "responsavel": "Enf. Rita"}
+  ]
 }
 ```
 
 - `prioridade` e `nivelPrioridade` são `null` até a classificação.
 - `horarioChamadaTriagem` é quando o paciente foi chamado no painel para a triagem; `null` se ainda não foi.
 - `tempoEsperaMinutos` é a espera da chegada ao atendimento. Aparece com os status "Em atendimento" e "Atendido".
+- `atrasado`/`minutosAlemDoLimite` (regra 1) só valem para quem aguarda atendimento; `tempoMaximoMinutos` é `null` sem cor.
+- `sinaisVitais` traz `null` nos sinais não medidos; `reclassificacoes` é `[]` se a cor nunca foi alterada.
 - `posicao` é a posição na fila em que o paciente está (triagem ou atendimento), começando em 1. É `null` para quem já foi chamado.
 
 ### Estatísticas em JSON

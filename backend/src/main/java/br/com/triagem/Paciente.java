@@ -3,6 +3,9 @@ package br.com.triagem;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -23,6 +26,8 @@ public class Paciente {
     private final String queixa;
     private final LocalDateTime horarioChegada;
     private final long ordemChegada;
+    /** Atendimento preferencial por lei (60+, gestante, lactante, PcD): só muda a ordem da fila de triagem. */
+    private boolean preferencial;
 
     // Triagem
     private LocalDateTime horarioChamadaTriagem; // chamado no painel, ainda sem cor
@@ -31,6 +36,13 @@ public class Paciente {
     private String sala = "";
     private String observacao = "";
     private LocalDateTime horarioTriagem;
+    private SinaisVitais sinaisVitais = SinaisVitais.NENHUM;
+
+    /** Máximo de reclassificações por paciente: evita trocar a cor sem parar. */
+    static final int MAX_RECLASSIFICACOES = 3;
+
+    /** Histórico de alterações de prioridade, da mais antiga para a mais recente (no máximo 3: inserir O(1)). */
+    private final List<Reclassificacao> reclassificacoes = new ArrayList<>();
 
     // Atendimento
     private StatusPaciente status = StatusPaciente.AGUARDANDO_TRIAGEM;
@@ -84,6 +96,50 @@ public class Paciente {
         this.observacao = texto(observacao);
         this.horarioTriagem = horario;
         this.status = StatusPaciente.AGUARDANDO_ATENDIMENTO;
+    }
+
+    void registrarSinaisVitais(SinaisVitais sinais) {
+        this.sinaisVitais = sinais == null ? SinaisVitais.NENHUM : sinais;
+    }
+
+    /**
+     * Troca a cor e guarda a alteração no histórico. Quem chama (TriagemService) tira o paciente
+     * da fila antes e o põe de volta depois, para a estrutura não ficar fora de ordem.
+     *
+     * @throws IllegalArgumentException motivo vazio
+     * @throws IllegalStateException    já teve MAX_RECLASSIFICACOES alterações
+     */
+    void reclassificar(Prioridade nova, String motivo, String responsavel, LocalDateTime horario) {
+        verificarReclassificacao(motivo);
+        reclassificacoes.add(new Reclassificacao(prioridade, nova, horario, motivo.trim(), texto(responsavel)));
+        this.prioridade = nova;
+    }
+
+    /** Valida sem alterar nada: o service chama antes de mexer na fila. */
+    void verificarReclassificacao(String motivo) {
+        if (motivo == null || motivo.isBlank()) {
+            throw new IllegalArgumentException("Informe o motivo da reclassificação.");
+        }
+        if (reclassificacoes.size() >= MAX_RECLASSIFICACOES) {
+            throw new IllegalStateException("O paciente " + getCodigoFormatado() + " já foi reclassificado "
+                    + MAX_RECLASSIFICACOES + " vezes (limite).");
+        }
+    }
+
+    /**
+     * Minutos além do tempo máximo da cor (Manchester), contados desde a classificação.
+     * 0 se não está atrasado ou se não está aguardando atendimento. O(1).
+     */
+    public long minutosAlemDoLimite(LocalDateTime agora) {
+        if (status != StatusPaciente.AGUARDANDO_ATENDIMENTO || horarioTriagem == null || prioridade == null) return 0;
+        Duration alem = Duration.between(horarioTriagem, agora).minusMinutes(prioridade.getTempoMaximoMinutos());
+        // Conta só minutos inteiros: o Vermelho (limite 0) não aparece atrasado nos primeiros segundos.
+        return alem.isNegative() ? 0 : alem.toMinutes();
+    }
+
+    /** Aguardando atendimento e já passou do tempo máximo da cor: precisa ser reavaliado. */
+    public boolean isAtrasado(LocalDateTime agora) {
+        return minutosAlemDoLimite(agora) > 0;
     }
 
     public void iniciarAtendimento(LocalDateTime horario) {
@@ -140,6 +196,14 @@ public class Paciente {
         return idade;
     }
 
+    public boolean isPreferencial() {
+        return preferencial;
+    }
+
+    void marcarPreferencial(boolean preferencial) {
+        this.preferencial = preferencial;
+    }
+
     public String getTelefone() {
         return telefone;
     }
@@ -183,6 +247,15 @@ public class Paciente {
 
     public LocalDateTime getHorarioTriagem() {
         return horarioTriagem;
+    }
+
+    public SinaisVitais getSinaisVitais() {
+        return sinaisVitais;
+    }
+
+    /** Somente leitura. */
+    public List<Reclassificacao> getReclassificacoes() {
+        return Collections.unmodifiableList(reclassificacoes);
     }
 
     public StatusPaciente getStatus() {

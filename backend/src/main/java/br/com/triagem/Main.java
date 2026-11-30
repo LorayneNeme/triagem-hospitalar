@@ -69,8 +69,21 @@ public class Main {
         String endereco = lerTexto("Endereço (opcional): ");
         String queixa = lerTexto("Queixa principal (opcional): ");
 
-        Paciente paciente = triagem.cadastrarPaciente(nome, idade, telefone, endereco, queixa);
-        System.out.println("Paciente cadastrado: " + paciente.getCodigoFormatado() + " - " + paciente.getNome());
+        if (lerTexto("Emergência evidente (vai direto como Vermelho, sem triagem)? s/n: ")
+                .toLowerCase().startsWith("s")) {
+            Paciente paciente = triagem.cadastrarEmergencia(nome, idade, telefone, endereco, queixa);
+            System.out.println("EMERGÊNCIA: " + paciente.getCodigoFormatado() + " - " + paciente.getNome()
+                    + " classificado como Vermelho. Posição na fila de atendimento: "
+                    + triagem.posicaoNaFila(paciente.getCodigo()));
+            return;
+        }
+
+        boolean preferencial = idade >= 60
+                || lerTexto("Preferencial (gestante, lactante, PcD)? s/n: ").trim().toLowerCase().startsWith("s");
+
+        Paciente paciente = triagem.cadastrarPaciente(nome, idade, telefone, endereco, queixa, preferencial);
+        System.out.println("Paciente cadastrado: " + paciente.getCodigoFormatado() + " - " + paciente.getNome()
+                + (paciente.isPreferencial() ? " (preferencial)" : ""));
         System.out.println("Status: " + paciente.getStatus().getDescricao()
                 + " (posição " + triagem.posicaoNaFilaTriagem(paciente.getCodigo()) + " na triagem)");
     }
@@ -110,7 +123,15 @@ public class Main {
         String sala = lerTexto("Sala (opcional): ");
         String observacao = lerTexto("Observação (opcional): ");
 
-        Paciente paciente = triagem.classificar(codigo, prioridade, especialidade, sala, observacao);
+        System.out.println("Sinais vitais (Enter pula):");
+        SinaisVitais sinais = new SinaisVitais(
+                lerInteiroOpcional("  Pressão sistólica (mmHg): "),
+                lerInteiroOpcional("  Saturação O2 (%): "),
+                lerNumeroOpcional("  Temperatura (°C): "),
+                lerInteiroOpcional("  Frequência cardíaca (bpm): "),
+                lerInteiroOpcional("  Dor (0 a 10): "));
+
+        Paciente paciente = triagem.classificar(codigo, prioridade, especialidade, sala, observacao, sinais);
         System.out.println(paciente.getCodigoFormatado() + " classificado como "
                 + paciente.getPrioridade().getDescricao() + ". Posição na fila de atendimento: "
                 + triagem.posicaoNaFila(codigo));
@@ -189,9 +210,12 @@ public class Main {
         System.out.println("Paciente: " + paciente.getCodigoFormatado() + " - " + paciente.getNome());
         System.out.println("Prioridade atual: " + anterior.getNivel() + " - " + anterior.getDescricao());
         mostrarPrioridades();
+        mostrarReclassificacoes(paciente);
         int nova = lerInteiro("Nova prioridade (1 a 5): ");
+        String motivo = lerTexto("Motivo (obrigatório): ");
+        String responsavel = lerTexto("Responsável (opcional): ");
 
-        triagem.alterarPrioridade(codigo, nova);
+        triagem.alterarPrioridade(codigo, nova, motivo, responsavel);
         System.out.println("Prioridade alterada: " + anterior.getDescricao() + " → "
                 + paciente.getPrioridade().getDescricao() + ". Nova posição: " + triagem.posicaoNaFila(codigo));
     }
@@ -207,8 +231,10 @@ public class Main {
         System.out.println("--- FILA DE ATENDIMENTO ---");
         int posicao = 1;
         for (Paciente paciente : pacientes) {
+            long alem = triagem.minutosAlemDoLimite(paciente);
             System.out.println(posicao++ + ". " + paciente.getCodigoFormatado() + " "
-                    + paciente.getPrioridade().getDescricao() + " - " + paciente.getNome());
+                    + paciente.getPrioridade().getDescricao() + " - " + paciente.getNome()
+                    + (alem > 0 ? "  [REAVALIAR: " + alem + " min além do limite]" : ""));
         }
     }
 
@@ -220,6 +246,14 @@ public class Main {
         System.out.println("Aguardando triagem: " + estatisticas.aguardandoTriagem());
         System.out.println("Aguardando atendimento: " + estatisticas.aguardandoAtendimento());
         System.out.println("Atendidos: " + estatisticas.atendidos());
+
+        List<Paciente> atrasados = triagem.listarAtrasados();
+        System.out.println("Acima do tempo máximo da cor (reavaliar): " + atrasados.size());
+        for (Paciente p : atrasados) {
+            System.out.println("  " + p.getCodigoFormatado() + " " + p.getPrioridade().getDescricao() + " - "
+                    + p.getNome() + " (limite " + p.getPrioridade().getTempoMaximoMinutos() + " min, +"
+                    + triagem.minutosAlemDoLimite(p) + " min)");
+        }
         System.out.println("Classificados por cor:");
 
         for (Map.Entry<Prioridade, Integer> cor : estatisticas.porCor().entrySet()) {
@@ -268,6 +302,35 @@ public class Main {
         System.out.println("Chegada: " + hora(paciente.getHorarioChegada()));
         System.out.println("Atendimento: " + hora(paciente.getHorarioAtendimento()));
         System.out.println("Tempo de espera: " + formatarMinutos(paciente.getTempoEspera()));
+    }
+
+    private static void mostrarReclassificacoes(Paciente paciente) {
+        List<Reclassificacao> lista = paciente.getReclassificacoes();
+        if (lista.isEmpty()) return;
+        System.out.println("Reclassificações (" + lista.size() + " de " + Paciente.MAX_RECLASSIFICACOES + "):");
+        for (Reclassificacao r : lista) {
+            System.out.println("  " + hora(r.horario()) + " " + r.anterior().getDescricao() + " → "
+                    + r.nova().getDescricao() + " | " + r.motivo()
+                    + (r.responsavel().isEmpty() ? "" : " | " + r.responsavel()));
+        }
+    }
+
+    private static Integer lerInteiroOpcional(String mensagem) {
+        Double numero = lerNumeroOpcional(mensagem);
+        return numero == null ? null : (int) Math.round(numero);
+    }
+
+    /** Número opcional (aceita vírgula); Enter devolve null. */
+    private static Double lerNumeroOpcional(String mensagem) {
+        while (true) {
+            String texto = lerTexto(mensagem);
+            if (texto.isEmpty()) return null;
+            try {
+                return Double.parseDouble(texto.replace(',', '.'));
+            } catch (NumberFormatException e) {
+                System.out.println("Digite um número ou Enter para pular.");
+            }
+        }
     }
 
     private static String hora(LocalDateTime horario) {

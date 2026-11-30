@@ -1,18 +1,29 @@
 package br.com.triagem;
 
+/**
+ * Cores do Protocolo de Manchester, com o tempo máximo de espera de cada uma
+ * (contado da classificação até o atendimento). Passou do tempo, o paciente deve ser reavaliado.
+ */
 public enum Prioridade {
-    VERMELHO(1, "Vermelho"),
-    LARANJA(2, "Laranja"),
-    AMARELO(3, "Amarelo"),
-    VERDE(4, "Verde"),
-    AZUL(5, "Azul");
+    VERMELHO(1, "Vermelho", 0),
+    LARANJA(2, "Laranja", 10),
+    AMARELO(3, "Amarelo", 60),
+    VERDE(4, "Verde", 120),
+    AZUL(5, "Azul", 240);
 
     private final int nivel;
     private final String descricao;
+    private final int tempoMaximoMinutos;
 
-    Prioridade(int nivel, String descricao) {
+    Prioridade(int nivel, String descricao, int tempoMaximoMinutos) {
         this.nivel = nivel;
         this.descricao = descricao;
+        this.tempoMaximoMinutos = tempoMaximoMinutos;
+    }
+
+    /** Tempo máximo de espera pelo atendimento, em minutos (Vermelho = 0: atendimento imediato). */
+    public int getTempoMaximoMinutos() {
+        return tempoMaximoMinutos;
     }
 
     public int getNivel() {

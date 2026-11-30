@@ -167,7 +167,7 @@ class TriagemServiceTest {
     void pacienteEmTriagemNaoEntraNasOperacoesDaFilaDeAtendimento() {
         TriagemService s = new TriagemService();
         Paciente p = s.cadastrarPaciente("Ana", 30);
-        assertFalse(s.alterarPrioridade(p.getCodigo(), 1));
+        assertFalse(s.alterarPrioridade(p.getCodigo(), 1, "teste", ""));
         assertEquals(-1, s.posicaoNaFila(p.getCodigo()));
         assertNull(s.chamarProximo());
         assertThrows(IllegalStateException.class, p::getTempoEspera);
@@ -210,9 +210,9 @@ class TriagemServiceTest {
         assertEquals(2, s.quantidadeAguardando());
         assertEquals(List.of(carlos, joao), s.listarFilaOrdenada());
 
-        assertTrue(s.alterarPrioridade(joao.getCodigo(), 2));
+        assertTrue(s.alterarPrioridade(joao.getCodigo(), 2, "teste", ""));
         assertEquals("João", s.listarFilaOrdenada().get(0).getNome());
-        assertFalse(s.alterarPrioridade(99, 1));
+        assertFalse(s.alterarPrioridade(99, 1, "teste", ""));
     }
 
     @ParameterizedTest
@@ -254,7 +254,7 @@ class TriagemServiceTest {
 
         assertEquals("Ana", s.chamarProximo().getNome());
         assertEquals(List.of(carlos, joao), s.listarFilaOrdenada());
-        assertTrue(s.alterarPrioridade(joao.getCodigo(), 2));
+        assertTrue(s.alterarPrioridade(joao.getCodigo(), 2, "teste", ""));
         assertEquals(List.of(joao, carlos), s.listarFilaOrdenada());
     }
 
@@ -328,17 +328,17 @@ class TriagemServiceTest {
         TriagemService s = new TriagemService();
         Paciente p = novo(s, "Ana", 1);
         s.chamarProximo();
-        assertFalse(s.alterarPrioridade(p.getCodigo(), 5));
+        assertFalse(s.alterarPrioridade(p.getCodigo(), 5, "teste", ""));
         assertEquals(0, s.quantidadeAguardando());
         assertNull(s.chamarProximo());
     }
 
     @Test
-    void alterarParaAMesmaPrioridadeMantemPosicao() {
+    void alterarParaAMesmaPrioridadeERecusadoEMantemPosicao() {
         TriagemService s = new TriagemService(new RelogioFalso(INICIO));
         Paciente a = novo(s, "A", 3);
         novo(s, "B", 3);
-        assertTrue(s.alterarPrioridade(a.getCodigo(), 3));
+        assertThrows(IllegalArgumentException.class, () -> s.alterarPrioridade(a.getCodigo(), 3, "teste", ""));
         assertEquals(1, s.posicaoNaFila(a.getCodigo()));
     }
 
@@ -346,7 +346,7 @@ class TriagemServiceTest {
     void alterarParaPrioridadeInvalidaNaoTiraDaFila() {
         TriagemService s = new TriagemService();
         Paciente p = novo(s, "Ana", 3);
-        assertThrows(IllegalArgumentException.class, () -> s.alterarPrioridade(p.getCodigo(), 9));
+        assertThrows(IllegalArgumentException.class, () -> s.alterarPrioridade(p.getCodigo(), 9, "teste", ""));
         assertEquals(1, s.quantidadeAguardando());
         assertEquals(1, s.posicaoNaFila(p.getCodigo()));
     }

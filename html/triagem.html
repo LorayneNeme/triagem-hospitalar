@@ -276,6 +276,30 @@
                     </div>
 
 
+                    <!-- SINAIS VITAIS (opcionais; atualizam a sugestão de cor) -->
+                    <fieldset class="sinais-vitais mt-4">
+                        <legend class="form-label">Sinais vitais <small>(opcionais)</small></legend>
+                        <div class="row gy-3">
+                            <div class="col-6 col-md">
+                                <label for="pressaoSistolica" class="form-label">Pressão sistólica (mmHg)</label>
+                                <input id="pressaoSistolica" class="form-control sinal-vital" type="number" min="40" max="300" step="1" inputmode="numeric">
+                            </div>
+                            <div class="col-6 col-md">
+                                <label for="saturacao" class="form-label">Saturação O₂ (%)</label>
+                                <input id="saturacao" class="form-control sinal-vital" type="number" min="50" max="100" step="1" inputmode="numeric">
+                            </div>
+                            <div class="col-6 col-md">
+                                <label for="temperatura" class="form-label">Temperatura (°C)</label>
+                                <input id="temperatura" class="form-control sinal-vital" type="number" min="30" max="45" step="0.1" inputmode="decimal">
+                            </div>
+                            <div class="col-6 col-md">
+                                <label for="frequenciaCardiaca" class="form-label">Freq. cardíaca (bpm)</label>
+                                <input id="frequenciaCardiaca" class="form-control sinal-vital" type="number" min="20" max="250" step="1" inputmode="numeric">
+                            </div>
+                        </div>
+                    </fieldset>
+
+
                     <!-- AVISO -->
                     <div class="info-box mt-4">
                         <i class="bi bi-info-circle"></i>

@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayDeque;
+import java.util.Iterator;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
@@ -15,7 +16,9 @@ import java.util.function.Supplier;
 
 /**
  * Duas filas, como no site:
- * 1. fila de triagem — FIFO (ArrayDeque), pacientes sem cor na ordem em que chegaram;
+ * 1. fila de triagem — duas FIFO (ArrayDeque): preferencial (60+, gestante, lactante, PcD) e comum.
+ *    A chamada alterna: até PREFERENCIAIS_POR_COMUM preferenciais seguidos, depois um comum,
+ *    para a fila comum não parar quando chegam muitos preferenciais;
  * 2. fila de atendimento — FilaAtendimento, ordenada por cor e depois por ordem de chegada.
  *
  * Tudo fica em memória, nas estruturas de dados: nada é gravado em disco ou banco.
@@ -26,7 +29,18 @@ public class TriagemService {
 
     private final FilaAtendimento fila;
 
-    private final Deque<Paciente> filaTriagem = new ArrayDeque<>();
+    /** Idade a partir da qual o cadastro é preferencial sozinho (Estatuto da Pessoa Idosa). */
+    static final int IDADE_PREFERENCIAL = 60;
+
+    /** Quantos preferenciais podem ser chamados seguidos antes de um comum. */
+    static final int PREFERENCIAIS_POR_COMUM = 2;
+
+    private final Deque<Paciente> filaPreferencial = new ArrayDeque<>();
+
+    private final Deque<Paciente> filaComum = new ArrayDeque<>();
+
+    /** Preferenciais chamados desde o último comum. */
+    private int preferenciaisSeguidos = 0;
 
     /** Todos os pacientes, em ordem de cadastro. Busca por código em O(1). */
     private final Map<Integer, Paciente> pacientesPorCodigo = new LinkedHashMap<>();
@@ -71,8 +85,40 @@ public class TriagemService {
         return cadastrarPaciente(nome, idade, "", "", "");
     }
 
-    /** Cadastra sem cor e coloca no fim da fila de triagem. O código (P001, P002...) é gerado aqui. */
     public Paciente cadastrarPaciente(String nome, int idade, String telefone, String endereco, String queixa) {
+        return cadastrarPaciente(nome, idade, telefone, endereco, queixa, false);
+    }
+
+    /**
+     * Cadastra sem cor e coloca no fim da fila de triagem (preferencial ou comum). O código (P001, P002...) é gerado aqui.
+     * Quem tem IDADE_PREFERENCIAL anos ou mais é preferencial mesmo sem marcar; a marcação cobre gestante, lactante e PcD.
+     */
+    public Paciente cadastrarPaciente(String nome, int idade, String telefone, String endereco, String queixa,
+                                      boolean preferencial) {
+        Paciente paciente = novoPaciente(nome, idade, telefone, endereco, queixa, preferencial);
+        filaDe(paciente).addLast(paciente);
+        return paciente;
+    }
+
+    /**
+     * Emergência evidente na recepção (parada, hemorragia...): cadastra e já classifica como Vermelho,
+     * sem passar pela fila de triagem. Vai direto para a fila de atendimento: O(log n) no heap e na árvore,
+     * O(n) na lista ordenada (a mesma inserção de classificar()).
+     */
+    public Paciente cadastrarEmergencia(String nome, int idade, String telefone, String endereco, String queixa) {
+        Paciente paciente = novoPaciente(nome, idade, telefone, endereco, queixa, false);
+        paciente.classificar(Prioridade.VERMELHO, RecomendacaoTriagem.CLINICO_GERAL, "",
+                "Emergência: classificado como Vermelho na recepção, sem triagem.", relogio.get());
+
+        long inicio = System.nanoTime();
+        fila.inserir(paciente);
+        contarOperacoes(1, inicio);
+        return paciente;
+    }
+
+    /** Valida, cria e guarda no HashMap (O(1) em média). Não põe em nenhuma fila. */
+    private Paciente novoPaciente(String nome, int idade, String telefone, String endereco, String queixa,
+                                  boolean preferencial) {
         if (nome == null || nome.isBlank()) {
             throw new IllegalArgumentException("O nome do paciente é obrigatório.");
         }
@@ -92,19 +138,45 @@ public class TriagemService {
                 proximaOrdem++
         );
 
-        filaTriagem.addLast(paciente);
+        paciente.marcarPreferencial(preferencial || idade >= IDADE_PREFERENCIAL);
         pacientesPorCodigo.put(paciente.getCodigo(), paciente);
         return paciente;
     }
 
     // ---------- Fila de triagem ----------
 
+    private Deque<Paciente> filaDe(Paciente paciente) {
+        return paciente.isPreferencial() ? filaPreferencial : filaComum;
+    }
+
+    /** Fila que será chamada agora, pela regra de alternância. O(1). */
+    private Deque<Paciente> proximaFila() {
+        if (filaPreferencial.isEmpty()) return filaComum;
+        if (filaComum.isEmpty()) return filaPreferencial;
+        return preferenciaisSeguidos < PREFERENCIAIS_POR_COMUM ? filaPreferencial : filaComum;
+    }
+
+    /** Fila de triagem na ordem em que os pacientes serão chamados (simula a alternância). O(n). */
     public List<Paciente> listarFilaTriagem() {
-        return new ArrayList<>(filaTriagem);
+        List<Paciente> ordem = new ArrayList<>(filaPreferencial.size() + filaComum.size());
+        Iterator<Paciente> pref = filaPreferencial.iterator();
+        Iterator<Paciente> comum = filaComum.iterator();
+        int seguidos = preferenciaisSeguidos;
+
+        while (pref.hasNext() || comum.hasNext()) {
+            if (pref.hasNext() && (!comum.hasNext() || seguidos < PREFERENCIAIS_POR_COMUM)) {
+                ordem.add(pref.next());
+                seguidos++;
+            } else {
+                ordem.add(comum.next());
+                seguidos = 0;
+            }
+        }
+        return ordem;
     }
 
     public Paciente consultarProximoTriagem() {
-        return filaTriagem.peekFirst();
+        return proximaFila().peekFirst();
     }
 
     /**
@@ -113,9 +185,11 @@ public class TriagemService {
      * A chamada vai para o painel da TV.
      */
     public Paciente chamarParaTriagem() {
-        Paciente paciente = filaTriagem.pollFirst();
+        Deque<Paciente> origem = proximaFila();
+        Paciente paciente = origem.pollFirst();
 
         if (paciente != null) {
+            preferenciaisSeguidos = origem == filaPreferencial ? preferenciaisSeguidos + 1 : 0;
             paciente.marcarChamadaTriagem(relogio.get());
             registrarChamada(paciente, Chamada.Tipo.TRIAGEM, "Triagem");
         }
@@ -127,7 +201,7 @@ public class TriagemService {
     public int posicaoNaFilaTriagem(int codigo) {
         int posicao = 1;
 
-        for (Paciente paciente : filaTriagem) {
+        for (Paciente paciente : listarFilaTriagem()) {
             if (paciente.getCodigo() == codigo) return posicao;
             posicao++;
         }
@@ -166,7 +240,7 @@ public class TriagemService {
         } else {
             // O(n): remove(Object) percorre a ArrayDeque do início até achar o paciente e depois
             // fecha o buraco. Não faz nada se ele já tinha sido chamado (já saiu da fila).
-            filaTriagem.remove(paciente);
+            filaDe(paciente).remove(paciente);
         }
         pacientesPorCodigo.remove(codigo); // O(1) em média
         // O(c), c <= MAX_CHAMADAS: tira as chamadas dele do histórico do painel.
@@ -188,6 +262,12 @@ public class TriagemService {
      */
     public Paciente classificar(int codigo, int nivelPrioridade, String especialidade, String sala,
                                 String observacao) {
+        return classificar(codigo, nivelPrioridade, especialidade, sala, observacao, SinaisVitais.NENHUM);
+    }
+
+    /** Igual ao anterior, guardando os sinais vitais medidos na triagem (null = nenhum). */
+    public Paciente classificar(int codigo, int nivelPrioridade, String especialidade, String sala,
+                                String observacao, SinaisVitais sinais) {
         Paciente paciente = pacientesPorCodigo.get(codigo);
 
         if (paciente == null) {
@@ -198,7 +278,8 @@ public class TriagemService {
         Prioridade prioridade = Prioridade.porNivel(nivelPrioridade);
 
         paciente.classificar(prioridade, especialidade, sala, observacao, relogio.get());
-        filaTriagem.remove(paciente); // O(n); não faz nada se já tinha sido chamado
+        paciente.registrarSinaisVitais(sinais);
+        filaDe(paciente).remove(paciente); // O(n); não faz nada se já tinha sido chamado
 
         long inicio = System.nanoTime();
         fila.inserir(paciente);
@@ -304,22 +385,34 @@ public class TriagemService {
         return listarFilaOrdenada().indexOf(paciente) + 1;
     }
 
-    /** Só para quem está na fila de atendimento; devolve false para os demais. */
-    public boolean alterarPrioridade(int codigo, int novaPrioridade) {
+    /**
+     * Reclassifica quem está na fila de atendimento e registra {anterior, nova, horário, motivo, responsável}
+     * no histórico do paciente. Devolve false para quem não está na fila de atendimento.
+     * Custo: remover + inserir na fila (heap O(n), árvore O(log n), lista O(n)) e O(1) no histórico.
+     *
+     * @throws IllegalArgumentException nível fora de 1–5, mesma cor atual ou motivo vazio
+     * @throws IllegalStateException    paciente já reclassificado Paciente.MAX_RECLASSIFICACOES vezes
+     */
+    public boolean alterarPrioridade(int codigo, int novaPrioridade, String motivo, String responsavel) {
         Paciente paciente = pacientesPorCodigo.get(codigo);
 
         if (paciente == null || paciente.getStatus() != StatusPaciente.AGUARDANDO_ATENDIMENTO) {
             return false;
         }
 
-        // Valida antes de mexer na fila, para um nível inválido não deixar o paciente fora dela.
+        // Valida antes de mexer na fila, para um erro não deixar o paciente fora dela.
         Prioridade prioridade = Prioridade.porNivel(novaPrioridade);
+        if (prioridade == paciente.getPrioridade()) {
+            // Mesma cor não é reclassificação: não muda a fila nem gasta uma das 3 trocas.
+            throw new IllegalArgumentException("O paciente já está na cor " + prioridade.getDescricao() + ".");
+        }
+        paciente.verificarReclassificacao(motivo);
 
         // Remover ANTES de mudar a prioridade: com o paciente ainda dentro do TreeSet
         // ou da lista ordenada, a mudança deixaria a estrutura fora de ordem.
         long inicio = System.nanoTime();
         fila.remover(paciente);
-        paciente.setPrioridade(prioridade);
+        paciente.reclassificar(prioridade, motivo, responsavel, relogio.get());
         fila.inserir(paciente);
         contarOperacoes(2, inicio);
 
@@ -341,6 +434,30 @@ public class TriagemService {
 
     public List<Paciente> listarFilaOrdenada() {
         return fila.listarEmOrdem();
+    }
+
+    /** Horário atual do relógio do serviço (o dos testes, quando injetado). */
+    public LocalDateTime agora() {
+        return relogio.get();
+    }
+
+    /**
+     * Pacientes da fila de atendimento que passaram do tempo máximo da cor (Manchester) e devem ser reavaliados,
+     * na ordem da fila. Só consulta: não muda a ordem de ninguém.
+     * Custo: listarEmOrdem() (O(n log n) no heap, O(n) na árvore e na lista) + O(n) para filtrar, O(1) por paciente.
+     */
+    public List<Paciente> listarAtrasados() {
+        LocalDateTime agora = relogio.get();
+        List<Paciente> atrasados = new ArrayList<>();
+        for (Paciente paciente : fila.listarEmOrdem()) {
+            if (paciente.isAtrasado(agora)) atrasados.add(paciente);
+        }
+        return atrasados;
+    }
+
+    /** Minutos além do limite da cor para este paciente, pelo relógio do serviço. */
+    public long minutosAlemDoLimite(Paciente paciente) {
+        return paciente.minutosAlemDoLimite(relogio.get());
     }
 
     public int quantidadeAguardando() {
@@ -454,12 +571,14 @@ public class TriagemService {
         atendidos.clear();
 
         // Refaz a fila de triagem na ordem de chegada, devolvendo quem tinha sido chamado.
-        filaTriagem.clear();
+        filaPreferencial.clear();
+        filaComum.clear();
+        preferenciaisSeguidos = 0;
         for (Paciente p : pacientesPorCodigo.values()) {
             if (p.getStatus() != StatusPaciente.AGUARDANDO_TRIAGEM && p.getStatus() != StatusPaciente.EM_TRIAGEM) continue;
 
             p.marcarChamadaTriagem(null);
-            filaTriagem.addLast(p);
+            filaDe(p).addLast(p);
         }
 
         chamadas.clear();

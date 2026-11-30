@@ -51,6 +51,8 @@ public final class ApiServidor {
     static final int MAX_ESPECIALIDADE = 60;
     static final int MAX_SALA = 30;
     static final int MAX_OBSERVACAO = 500;
+    static final int MAX_MOTIVO = 300;
+    static final int MAX_RESPONSAVEL = 100;
 
     /** Quantas chamadas anteriores o painel devolve, além da última. */
     private static final int CHAMADAS_ANTERIORES = 5;
@@ -280,6 +282,11 @@ public final class ApiServidor {
                     return Resposta.ok(listar(triagem.listarFilaOrdenada(), true));
                 }
 
+                if (rota.size() == 2 && rota.get(1).equals("atrasados")) {
+                    exigir(metodo, "GET");
+                    return Resposta.ok(listar(triagem.listarAtrasados(), false));
+                }
+
                 if (rota.size() == 2 && rota.get(1).equals("proximo")) {
                     exigir(metodo, "GET");
                     Paciente proximo = triagem.consultarProximo();
@@ -371,10 +378,23 @@ public final class ApiServidor {
         String queixa = exigirTexto(corpo, "queixa", "Informe a queixa.");
         limitar(queixa, "queixa", MAX_QUEIXA);
 
-        Paciente paciente = triagem.cadastrarPaciente(nome, lerIdade(corpo.get("idade")), telefone, endereco, queixa);
+        int idade = lerIdade(corpo.get("idade"));
+        // "emergencia": true → Vermelho direto, sem fila de triagem.
+        Paciente paciente = lerPreferencial(corpo.get("emergencia"))
+                ? triagem.cadastrarEmergencia(nome, idade, telefone, endereco, queixa)
+                : triagem.cadastrarPaciente(nome, idade, telefone, endereco, queixa,
+                lerPreferencial(corpo.get("preferencial")));
 
         return new Resposta(201, paraJson(paciente, posicao(paciente)),
                 "/api/pacientes/" + paciente.getCodigoFormatado());
+    }
+
+    /** true, "true", "sim" ou "1"; ausente = false. */
+    private static boolean lerPreferencial(Object valor) {
+        if (valor == null) return false;
+        if (valor instanceof Boolean b) return b;
+        String t = valor.toString().trim().toLowerCase();
+        return t.equals("true") || t.equals("sim") || t.equals("1");
     }
 
     private Resposta classificar(Paciente paciente, Map<String, Object> corpo) {
@@ -383,15 +403,19 @@ public final class ApiServidor {
                 "especialidade", MAX_ESPECIALIDADE);
         String sala = limitar(exigirTexto(corpo, "sala", "Informe a sala."), "sala", MAX_SALA);
         String observacao = limitar(texto(corpo, "observacao", ""), "observação", MAX_OBSERVACAO);
-        triagem.classificar(paciente.getCodigo(), prioridade.getNivel(), especialidade, sala, observacao);
+        SinaisVitais sinais = lerSinais(corpo::get); // fora da faixa → 400, antes de classificar
+        triagem.classificar(paciente.getCodigo(), prioridade.getNivel(), especialidade, sala, observacao, sinais);
 
         return Resposta.ok(paraJson(paciente, posicao(paciente)));
     }
 
     private Resposta alterarPrioridade(Paciente paciente, Map<String, Object> corpo) {
         Prioridade prioridade = lerPrioridade(corpo.get("prioridade"));
+        String motivo = limitar(texto(corpo, "motivo", ""), "motivo", MAX_MOTIVO);
+        String responsavel = limitar(texto(corpo, "responsavel", ""), "responsável", MAX_RESPONSAVEL);
 
-        if (!triagem.alterarPrioridade(paciente.getCodigo(), prioridade.getNivel())) {
+        // Sem motivo → 400; já reclassificado 3 vezes → 409 (IllegalStateException).
+        if (!triagem.alterarPrioridade(paciente.getCodigo(), prioridade.getNivel(), motivo, responsavel)) {
             throw new IllegalStateException("Só dá para alterar a prioridade de quem está na fila de atendimento ("
                     + paciente.getCodigoFormatado() + " está \"" + paciente.getStatus().getDescricao() + "\").");
         }
@@ -411,6 +435,7 @@ public final class ApiServidor {
         json.put("aguardandoTriagem", e.aguardandoTriagem());
         json.put("emTriagem", triagem.quantidadeEmTriagem());
         json.put("aguardandoAtendimento", e.aguardandoAtendimento());
+        json.put("atrasados", triagem.listarAtrasados().size());
         json.put("atendidos", e.atendidos());
         json.put("emAtendimento", porStatus.get(StatusPaciente.EM_ATENDIMENTO));
         json.put("finalizados", porStatus.get(StatusPaciente.ATENDIDO)); // status "Atendido"
@@ -475,7 +500,8 @@ public final class ApiServidor {
         String idadeTexto = query.get("idade");
         Integer idade = idadeTexto == null || idadeTexto.isBlank() ? null : lerIdade(idadeTexto);
 
-        RecomendacaoTriagem.Resultado r = recomendacao.recomendar(query.get("queixa"), idade); // vazia → 400
+        SinaisVitais sinais = lerSinais(query::get);
+        RecomendacaoTriagem.Resultado r = recomendacao.recomendar(query.get("queixa"), idade, sinais); // vazia → 400
 
         Map<String, Object> json = new LinkedHashMap<>();
         json.put("cor", r.prioridade().getDescricao());
@@ -594,6 +620,41 @@ public final class ApiServidor {
         }
     }
 
+    /**
+     * Sinais vitais opcionais, do corpo JSON ou da query string, com os mesmos nomes:
+     * pressaoSistolica, saturacao, temperatura, frequenciaCardiaca, dor. Ausente ou "" = não medido.
+     */
+    private static SinaisVitais lerSinais(java.util.function.Function<String, Object> campo) {
+        return new SinaisVitais(
+                inteiroOpcional(campo.apply("pressaoSistolica"), "pressão sistólica"),
+                inteiroOpcional(campo.apply("saturacao"), "saturação"),
+                numeroOpcional(campo.apply("temperatura"), "temperatura"),
+                inteiroOpcional(campo.apply("frequenciaCardiaca"), "frequência cardíaca"),
+                inteiroOpcional(campo.apply("dor"), "dor"));
+    }
+
+    /** 37.5, "37,5" ou "37.5"; null ou "" = não informado. */
+    private static Double numeroOpcional(Object valor, String nome) {
+        if (valor == null || String.valueOf(valor).isBlank()) return null;
+        if (valor instanceof Number n) return n.doubleValue();
+        try {
+            double numero = Double.parseDouble(String.valueOf(valor).trim().replace(',', '.'));
+            if (Double.isNaN(numero) || Double.isInfinite(numero)) throw new NumberFormatException();
+            return numero;
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("O campo " + nome + " deve ser um número: " + valor + ".");
+        }
+    }
+
+    private static Integer inteiroOpcional(Object valor, String nome) {
+        Double numero = numeroOpcional(valor, nome);
+        if (numero == null) return null;
+        if (numero != Math.rint(numero) || Math.abs(numero) > 100_000) {
+            throw new IllegalArgumentException("O campo " + nome + " deve ser um número inteiro: " + valor + ".");
+        }
+        return numero.intValue();
+    }
+
     /** Aceita o nome da cor ("Laranja") ou o nível (2 ou "2"). */
     private static Prioridade lerPrioridade(Object valor) {
         return Prioridade.ler(valor == null ? null : String.valueOf(valor));
@@ -633,13 +694,14 @@ public final class ApiServidor {
         return json;
     }
 
-    private static Map<String, Object> paraJson(Paciente p, Integer posicao) {
+    private Map<String, Object> paraJson(Paciente p, Integer posicao) {
         Prioridade prioridade = p.getPrioridade();
 
         Map<String, Object> json = new LinkedHashMap<>();
         json.put("codigo", p.getCodigoFormatado());
         json.put("nome", p.getNome());
         json.put("idade", p.getIdade());
+        json.put("preferencial", p.isPreferencial());
         json.put("telefone", p.getTelefone());
         json.put("endereco", p.getEndereco());
         json.put("queixa", p.getQueixa());
@@ -657,6 +719,35 @@ public final class ApiServidor {
         json.put("tempoEsperaMinutos",
                 p.getHorarioAtendimento() != null ? p.getTempoEspera().toMinutes() : null);
         json.put("posicao", posicao);
+
+        // Regra 1: tempo máximo da cor (Manchester). Só informa, não muda a ordem da fila.
+        long alem = triagem.minutosAlemDoLimite(p);
+        json.put("tempoMaximoMinutos", prioridade == null ? null : prioridade.getTempoMaximoMinutos());
+        json.put("atrasado", alem > 0);
+        json.put("minutosAlemDoLimite", alem);
+
+        // Regra 2: sinais vitais da triagem (null = não medido).
+        SinaisVitais sv = p.getSinaisVitais();
+        Map<String, Object> sinais = new LinkedHashMap<>();
+        sinais.put("pressaoSistolica", sv.pressaoSistolica());
+        sinais.put("saturacao", sv.saturacao());
+        sinais.put("temperatura", sv.temperatura());
+        sinais.put("frequenciaCardiaca", sv.frequenciaCardiaca());
+        sinais.put("dor", sv.dor());
+        json.put("sinaisVitais", sinais);
+
+        // Regra 4: histórico de reclassificações.
+        List<Map<String, Object>> historico = new ArrayList<>();
+        for (Reclassificacao r : p.getReclassificacoes()) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("anterior", r.anterior().getDescricao());
+            item.put("nova", r.nova().getDescricao());
+            item.put("horario", horario(r.horario()));
+            item.put("motivo", r.motivo());
+            item.put("responsavel", r.responsavel());
+            historico.add(item);
+        }
+        json.put("reclassificacoes", historico);
         return json;
     }
 

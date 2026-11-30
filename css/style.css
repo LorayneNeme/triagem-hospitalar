@@ -2686,3 +2686,33 @@ textarea.form-control {
 }
 .btn-exemplos:hover { opacity: 0.8; }
 .btn-exemplos:disabled { opacity: 0.5; cursor: wait; }
+
+/* Regras clínicas: reavaliação por tempo, histórico de reclassificações e sinais vitais */
+.dashboard-patient.atrasado {
+    box-shadow: inset 4px 0 0 #dc3545;
+}
+
+.badge-reavaliar {
+    font-size: 0.7rem;
+    vertical-align: middle;
+}
+
+.historico-reclassificacao {
+    display: block;
+    margin-top: 2px;
+    font-size: 0.75rem;
+    opacity: 0.8;
+}
+
+.sinais-vitais {
+    border: 1px solid rgba(0, 0, 0, 0.1);
+    border-radius: 8px;
+    padding: 12px 16px 16px;
+}
+
+.sinais-vitais legend {
+    float: none;
+    width: auto;
+    padding: 0 6px;
+    font-size: 1rem;
+}
