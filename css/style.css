@@ -2685,6 +2685,17 @@ textarea.form-control {
     cursor: pointer;
 }
 .btn-exemplos:hover { opacity: 0.8; }
+.cenario-exemplos {
+    padding: 7px 10px;
+    border: 1px solid currentColor;
+    border-radius: 8px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 0.9rem;
+    max-width: 100%;
+}
+.cenario-exemplos option { color: #212529; }
 .btn-exemplos:disabled { opacity: 0.5; cursor: wait; }
 
 /* Regras clínicas: reavaliação por tempo, histórico de reclassificações e sinais vitais */

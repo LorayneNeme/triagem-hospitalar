@@ -3626,32 +3626,93 @@ if (
 // Os dados ficam só na memória do servidor: este botão recria pacientes de teste
 // em 1 clique, usando as mesmas rotas da recepção e da triagem.
 
-const PACIENTES_EXEMPLO = [
-    { nome: "Ana Souza", idade: 34, queixa: "Dor no peito e falta de ar", cor: "Laranja", esp: "Cardiologia" },
-    { nome: "Bruno Lima", idade: 8, queixa: "Febre alta há dois dias", cor: "Amarelo", esp: "Pediatria" },
-    { nome: "Carla Mendes", idade: 52, queixa: "Convulsão em casa", cor: "Vermelho", esp: "Clínico Geral" },
-    { nome: "Diego Rocha", idade: 27, queixa: "Fratura no braço após queda", cor: "Amarelo", esp: "Ortopedia" },
-    { nome: "Elisa Martins", idade: 41, queixa: "Dor de dente", cor: "Verde", esp: "Odontologia" },
-    { nome: "Fábio Alves", idade: 80, queixa: "Tosse persistente", cor: "Amarelo", esp: "Clínico Geral" },
-    { nome: "Gabriela Nunes", idade: 23, queixa: "Renovação de receita", cor: "Azul", esp: "Clínico Geral" },
-    { nome: "Henrique Dias", idade: 60, queixa: "Dor de cabeça forte", cor: null },
-    { nome: "Isabela Costa", idade: 30, queixa: "Dor de garganta", cor: null },
-    { nome: "João Pereira", idade: 45, queixa: "Corte na mão", cor: null }
-];
+// Cada cenário mostra uma regra das filas. pref = preferencial; emerg = entra direto como Vermelho;
+// sem cor = fica aguardando triagem; sv = sinais vitais coerentes com a cor.
+const CENARIOS_EXEMPLO = {
+    completo: {
+        titulo: "Dia movimentado (todas as salas)",
+        dica: "Uma fila por sala no dashboard. A Emergência já chamou o Vermelho. No painel, chame cada sala: cada uma chama o próximo da sua especialidade. 3 pacientes ainda aguardam triagem.",
+        chamarSala: "Emergência",
+        pacientes: [
+            { nome: "Ana Souza", idade: 34, queixa: "Dor no peito e falta de ar", cor: "Laranja", esp: "Cardiologia", sv: { saturacao: 88, frequenciaCardiaca: 135 } },
+            { nome: "Bruno Lima", idade: 8, queixa: "Febre alta há dois dias", cor: "Amarelo", esp: "Pediatria", sv: { temperatura: 39.4 } },
+            { nome: "Carla Mendes", idade: 52, queixa: "Convulsão em casa", cor: "Vermelho", esp: "Clínico Geral" },
+            { nome: "Diego Rocha", idade: 27, queixa: "Fratura no braço após queda", cor: "Amarelo", esp: "Ortopedia", sv: { dor: 7 } },
+            { nome: "Elisa Martins", idade: 41, queixa: "Dor de dente", cor: "Verde", esp: "Odontologia", sv: { dor: 4 } },
+            { nome: "Fábio Alves", idade: 80, queixa: "Tosse persistente", cor: "Amarelo", esp: "Clínico Geral", pref: true, sv: { temperatura: 38.2 } },
+            { nome: "Gabriela Nunes", idade: 23, queixa: "Renovação de receita", cor: "Azul", esp: "Clínico Geral" },
+            { nome: "Helena Prado", idade: 29, queixa: "Sangramento na gestação", cor: "Laranja", esp: "Ginecologia", pref: true, sv: { pressaoSistolica: 85 } },
+            { nome: "Igor Santos", idade: 5, queixa: "Dor de ouvido", cor: "Verde", esp: "Pediatria" },
+            { nome: "Henrique Dias", idade: 60, queixa: "Dor de cabeça forte", pref: true },
+            { nome: "Isabela Costa", idade: 30, queixa: "Dor de garganta" },
+            { nome: "João Pereira", idade: 45, queixa: "Corte na mão" }
+        ]
+    },
+    preferencial: {
+        titulo: "Triagem: preferencial x comum",
+        dica: "7 pacientes aguardando triagem. Na triagem, chame um por vez: entram 2 preferenciais e 1 comum, e assim por diante. Quando um dos lados acaba, chama o outro.",
+        pacientes: [
+            { nome: "Marcos Silva", idade: 35, queixa: "Dor nas costas" },
+            { nome: "Neide Ramos", idade: 72, queixa: "Tontura", pref: true },
+            { nome: "Otávio Reis", idade: 40, queixa: "Dor de estômago" },
+            { nome: "Paula Gomes", idade: 31, queixa: "Enjoo na gestação", pref: true },
+            { nome: "Quitéria Melo", idade: 68, queixa: "Pressão alta", pref: true },
+            { nome: "Rafael Cruz", idade: 22, queixa: "Torção no tornozelo" },
+            { nome: "Sílvio Moura", idade: 81, queixa: "Falta de ar leve", pref: true }
+        ]
+    },
+    cores: {
+        titulo: "Mesma sala: a cor manda",
+        dica: "5 pacientes na Sala 01 (Clínico Geral), cadastrados do menos grave para o mais grave. Chame a Sala 01: sai o Laranja, depois o Amarelo, os Verdes na ordem de chegada e o Azul por último.",
+        pacientes: [
+            { nome: "Tânia Lopes", idade: 33, queixa: "Atestado médico", cor: "Azul", esp: "Clínico Geral" },
+            { nome: "Ulisses Faria", idade: 44, queixa: "Gripe", cor: "Verde", esp: "Clínico Geral", sv: { temperatura: 37.8 } },
+            { nome: "Vera Campos", idade: 65, queixa: "Vômitos desde ontem", cor: "Amarelo", esp: "Clínico Geral", pref: true, sv: { dor: 5 } },
+            { nome: "Wagner Teles", idade: 38, queixa: "Dor abdominal", cor: "Verde", esp: "Clínico Geral", sv: { dor: 3 } },
+            { nome: "Xênia Duarte", idade: 50, queixa: "Falta de ar", cor: "Laranja", esp: "Clínico Geral", sv: { saturacao: 87 } }
+        ]
+    },
+    emergencia: {
+        titulo: "Emergência: Vermelho e Laranja",
+        dica: "A Emergência chama Vermelho e Laranja de qualquer especialidade. Chame a Emergência 3 vezes: sai o Vermelho (entrada direta na recepção) e depois os 2 Laranjas. Depois a Sala 02 chama o Verde e a Sala 05 o Amarelo.",
+        pacientes: [
+            { nome: "Yara Batista", idade: 6, queixa: "Dor de garganta", cor: "Verde", esp: "Pediatria" },
+            { nome: "Zeca Antunes", idade: 58, queixa: "Palpitação", cor: "Amarelo", esp: "Cardiologia", sv: { frequenciaCardiaca: 115 } },
+            { nome: "Alice Freitas", idade: 4, queixa: "Falta de ar e chiado", cor: "Laranja", esp: "Pediatria", sv: { saturacao: 86 } },
+            { nome: "Breno Castro", idade: 63, queixa: "Dor no peito forte", cor: "Laranja", esp: "Cardiologia", pref: true, sv: { dor: 9, pressaoSistolica: 185 } },
+            { nome: "Caio Moreira", idade: 47, queixa: "Atropelamento, inconsciente", emerg: true }
+        ]
+    },
+    semSala: {
+        titulo: "Especialidade sem sala própria",
+        dica: "\"Outro\" não tem sala própria e entra na fila da Sala 01 (Clínico Geral), junto com os de Clínico Geral, pela cor e pela chegada.",
+        pacientes: [
+            { nome: "Daniela Pires", idade: 36, queixa: "Mancha na pele", cor: "Verde", esp: "Outro" },
+            { nome: "Eduardo Viana", idade: 49, queixa: "Dor de cabeça", cor: "Verde", esp: "Clínico Geral" },
+            { nome: "Flávia Rezende", idade: 27, queixa: "Crise alérgica", cor: "Amarelo", esp: "Outro", sv: { dor: 5 } },
+            { nome: "Gustavo Leal", idade: 55, queixa: "Retorno de exames", cor: "Azul", esp: "Clínico Geral" }
+        ]
+    }
+};
 
 async function carregarExemplos(botao) {
 
-    if (!confirm("Criar " + PACIENTES_EXEMPLO.length + " pacientes de teste?")) {
+    const seletor = document.getElementById("cenarioExemplos");
+    const cenario = CENARIOS_EXEMPLO[seletor ? seletor.value : "completo"] || CENARIOS_EXEMPLO.completo;
+
+    if (!confirm("Criar o cenário \"" + cenario.titulo + "\" (" + cenario.pacientes.length + " pacientes de teste)?")) {
 
         return;
 
     }
 
+    let criou = false;
+
     await comBotao(botao, async function () {
 
         try {
 
-            for (const ex of PACIENTES_EXEMPLO) {
+            for (const ex of cenario.pacientes) {
 
                 const paciente = await api("/pacientes", {
                     metodo: "POST",
@@ -3660,7 +3721,9 @@ async function carregarExemplos(botao) {
                         idade: ex.idade,
                         telefone: "(31) 90000-0000",
                         endereco: "Endereço de teste",
-                        queixa: ex.queixa
+                        queixa: ex.queixa,
+                        preferencial: !!ex.pref,
+                        emergencia: !!ex.emerg
                     }
                 });
 
@@ -3668,15 +3731,20 @@ async function carregarExemplos(botao) {
 
                     await api("/pacientes/" + encodeURIComponent(paciente.codigo) + "/classificacao", {
                         metodo: "POST",
-                        corpo: { prioridade: ex.cor, especialidade: ex.esp, observacao: "" }
+                        corpo: Object.assign({ prioridade: ex.cor, especialidade: ex.esp, observacao: "" }, ex.sv || {})
                     });
 
                 }
 
             }
 
-            // O mais grave já entra em atendimento, para o painel da TV ter uma chamada
-            await api("/fila-atendimento/chamar", { metodo: "POST" });
+            if (cenario.chamarSala) {
+
+                await api("/fila-atendimento/chamar", { metodo: "POST", corpo: { sala: cenario.chamarSala } });
+
+            }
+
+            criou = true;
 
         } catch (erro) {
 
@@ -3687,6 +3755,12 @@ async function carregarExemplos(botao) {
         await carregarDashboard();
 
     });
+
+    if (criou) {
+
+        alert(cenario.titulo + "\n\n" + cenario.dica);
+
+    }
 
 }
 
